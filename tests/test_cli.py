@@ -130,6 +130,29 @@ class GlobalCLI(unittest.TestCase):
         self.assertIn('检查通过', self.invoke('check', cwd=root).stdout)
         self.assertFalse((root / '.git').exists())
 
+    def test_init_repairs_agy_hooks_and_keeps_foreign_handlers(self):
+        root = self.project('init all client hooks')
+        path = root / '.agents/hooks.json'
+        path.parent.mkdir()
+        foreign = {'Stop': [{'type': 'command', 'command': 'echo USER'}]}
+        path.write_text(json.dumps({'user': foreign}))
+        self.assertIn('检查通过', self.invoke('init', root).stdout)
+        cfg = json.loads(path.read_text())
+        self.assertEqual(cfg['user'], foreign)
+        for event, scripts in workspace.SCRIPTS.items():
+            self.assertEqual(len(cfg[workspace.AGY_GROUP][event]), len(scripts))
+        cfg[workspace.AGY_GROUP]['SessionStart'] = []
+        path.write_text(json.dumps(cfg))
+        before = snapshot(root)
+        self.assertIn('.agents/hooks.json SessionStart sdd/welcome.py',
+                      self.invoke('check', root, success=False).stdout)
+        self.assertEqual(snapshot(root), before)
+        self.assertIn('检查通过', self.invoke('init', root).stdout)
+        before = path.read_bytes()
+        self.invoke('init', root)
+        self.assertEqual(path.read_bytes(), before)
+
+
     def test_missing_workspace(self):
         root = self.project('not initialized', git_repo=False)
         before = snapshot(root)

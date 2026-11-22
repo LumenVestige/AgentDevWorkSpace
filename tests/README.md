@@ -42,8 +42,8 @@ AGENTDEV_TEST_WHEELS="$PWD/tests/workspace/wheels" \
 | `test_layout.py` | 7 | 移除 setup 及别名、帮助命令列表、command/lib 分层、旧 Python 入口转发 |
 | `test_version.py` | 10 | 每个接口独立 5 秒超时、API 限流与 HTTP/网络错误回退、响应内容校验 |
 | `test_fix.py` | 14 | 多人 personal 迁移至 workers、旧 Note 迁移、共享约束链接修正、冲突与符号链接保护、重复执行、check 只读迁移提示、兼容入口 |
-| `test_workspace.py` | 18 | 源码工作区保护、AGENTS 文件引用与旧规则迁移、受管文件保留和刷新、模板目录与安装 runtime 分离 |
-| `test_cli.py` | 42 | 默认帮助、所有命令和别名；通过 setup.sh 真实隔离安装/重装；Git/非 Git 初始化后自动 check；check 只读；非法 hook 在写入前拒绝；公共 skill 刷新、自定义与个人文件保留；实际 commit hook；解释器指针；bash/zsh source 激活；旧入口清理；真实本地 master 更新和工作区刷新 |
+| `test_workspace.py` | 21 | 源码工作区保护、AGENTS 文件引用与旧规则迁移、受管文件保留和刷新、模板目录与安装 runtime 分离、三端 hook 注册与保留、agy 非法配置前置校验、禁用分组和 check 只读性 |
+| `test_cli.py` | 43 | 默认帮助、所有命令和别名；通过 setup.sh 真实隔离安装/重装；Git/非 Git 初始化后自动 check；check 只读；非法 hook 在写入前拒绝；公共 skill 刷新、自定义与个人文件保留；实际 commit hook；解释器指针；bash/zsh source 激活；旧入口清理；真实本地 master 更新和工作区刷新、缺失 agy hook 的初始化修复与幂等 |
 | `test_config.py` | 14 | JSON5/注释、嵌套默认值合并、配置格式拒绝、新旧配置优先级、personal/peronsal、Git/电脑用户名、Unicode、安全目录名、保留注释迁移版本源、自定义版本源保持原样 |
 | `test_installer.py` | 10 | 默认全局路径、拒绝覆盖非托管目录与源码、符号链接保护、锁释放、依赖/激活写入失败回滚、公布版本与源码不一致、bash 用户配置保留、未安装状态的错误 |
 | `test_notes.py` | 14 | 提交扫描与 Note 记录闭环、其他人的记录、Note 自身提交排除、路径过滤、基线恢复、关闭开关、大改动文件/行阈值和撤销后重新增长、二进制忽略、无损合并与再次合并、文件碰撞保护、新旧 workers/个人目录的 Note 扫描、旧 Note 迁移 |

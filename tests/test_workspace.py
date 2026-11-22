@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
-from support import isolated_env
+from support import isolated_env, snapshot
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
@@ -334,6 +334,72 @@ class SourceWorkspaceTests(unittest.TestCase):
             self.assertFalse((project / name).exists())
             self.assertFalse((project / name).is_symlink())
         self.assert_workspace_refreshed(project)
+
+    def test_init_registers_all_clients_preserves_user_hooks_and_checks(self):
+        project = self.project(source=False)
+        path = project / '.agents/hooks.json'
+        path.parent.mkdir()
+        foreign = {'Stop': [{'type': 'command', 'command': 'echo USER'}]}
+        custom_handler = {'type': 'command', 'command': 'echo CUSTOM'}
+        path.write_text(json.dumps({'user': foreign, 'agentdev-workspace': {
+            'Stop': [custom_handler, {'command': 'old/run_skill.py --agentdev notes/verify.py'}]}}))
+        workspace.initialize(self.source, self.home, project)
+        cfg = json.loads(path.read_text())
+        self.assertEqual(cfg['user'], foreign)
+        group = cfg['agentdev-workspace']
+        self.assertIn(custom_handler, group['Stop'])
+        for event, scripts in workspace.SCRIPTS.items():
+            for script in scripts:
+                handlers = [h for h in group[event] if script in h['command']]
+                self.assertEqual(len(handlers), 1)
+                self.assertIn('--client agy', handlers[0]['command'])
+                self.assertIn('agy_hook.py', handlers[0]['command'])
+        self.assertTrue((project / '.agents/skills/sdd/SKILL.md').is_file())
+        before = path.read_bytes()
+        workspace.initialize(self.source, self.home, project)
+        self.assertEqual(path.read_bytes(), before)
+        before = snapshot(project)
+        self.assertEqual(workspace.check_workspace(project), 0)
+        self.assertEqual(snapshot(project), before)
+
+        cfg = json.loads(path.read_text())
+        cfg['agentdev-workspace']['enabled'] = False
+        path.write_text(json.dumps(cfg))
+        workspace.initialize(self.source, self.home, project)
+        self.assertFalse(json.loads(path.read_text())['agentdev-workspace']['enabled'])
+        before = snapshot(project)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(workspace.check_workspace(project), 1)
+        self.assertIn('.agents/hooks.json SessionStart sdd/welcome.py', output.getvalue())
+        self.assertEqual(snapshot(project), before)
+
+
+    def test_init_rejects_invalid_agy_configuration_before_refresh(self):
+        for index, invalid in enumerate(('[]', '{"user":{"Stop":{}}}',
+                                         '{"user":{"SessionStart":[{"command":5}]}}')):
+            with self.subTest(invalid=invalid):
+                project = self.project(f'invalid-agy-{index}', source=False)
+                path = project / '.agents/hooks.json'
+                path.parent.mkdir()
+                path.write_text(invalid)
+                before = snapshot(project)
+                with self.assertRaises(ValueError):
+                    workspace.initialize(self.source, self.home, project)
+                self.assertEqual(snapshot(project), before)
+
+
+    def test_init_uses_installed_runtime_when_templates_are_elsewhere(self):
+        project = self.project(source=False)
+        templates = self.base / 'templates'
+        shutil.copytree(self.source, templates)
+        workspace.initialize(templates, self.home, project)
+        pointer = project / 'agent-workspace/.agent/env/agentskill-path'
+        self.assertEqual(pointer.read_text().strip(), str(self.source))
+        for name in ('.claude/settings.local.json', '.codex/hooks.json', '.agents/hooks.json'):
+            text = (project / name).read_text()
+            self.assertIn(str(self.source / 'scripts/lib'), text)
+            self.assertNotIn(str(templates), text)
+
 
 
 if __name__ == "__main__":
