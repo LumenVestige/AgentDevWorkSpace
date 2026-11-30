@@ -96,6 +96,7 @@ class SourceWorkspaceTests(unittest.TestCase):
             self.assertIn("Stop", json.loads(path.read_text())["hooks"])
         self.assertIn('Stop', json.loads((project / '.agents/hooks.json').read_text())['agentdev-workspace'])
         self.assertTrue((project / '.agents/skills/sdd/SKILL.md').is_file())
+        self.assertIn(json.dumps(str(project)), (project / workspace.OPENCODE_PLUGIN).read_text())
 
     def test_update_preserves_source_files_with_or_without_new_version(self):
         project = self.project()
@@ -399,6 +400,50 @@ class SourceWorkspaceTests(unittest.TestCase):
             text = (project / name).read_text()
             self.assertIn(str(self.source / 'scripts/lib'), text)
             self.assertNotIn(str(templates), text)
+
+    def test_init_preserves_open_code_config_and_reports_plugin_conflict(self):
+        project = self.project('OpenCode 项目', source=False)
+        config = project / 'opencode.jsonc'
+        config.write_text('{ // keep this comment\n"plugins": ["custom-plugin"],\n}\n')
+        plugin = project / workspace.OPENCODE_PLUGIN
+        workspace.initialize(self.source, self.home, project)
+        before = snapshot(project)
+        workspace.initialize(self.source, self.home, project)
+        self.assertEqual(snapshot(project)[str(workspace.OPENCODE_PLUGIN)], before[str(workspace.OPENCODE_PLUGIN)])
+        self.assertEqual(config.read_bytes(), before[config.name])
+        plugin.write_text('// user customization\n')
+        workspace.initialize(self.source, self.home, project)
+        self.assertEqual(plugin.read_text(), '// user customization\n')
+        before = snapshot(project)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(workspace.check_workspace(project), 1)
+        self.assertIn('OpenCode 插件未受管或已修改', output.getvalue())
+        self.assertEqual(snapshot(project), before)
+
+    def test_init_preserves_symlinked_open_code_config_directory(self):
+        project = self.project(source=False)
+        elsewhere = self.base / 'other-config'
+        elsewhere.mkdir()
+        (project / '.opencode').symlink_to(elsewhere, target_is_directory=True)
+        workspace.initialize(self.source, self.home, project)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_init_repairs_missing_plugin_without_replacing_custom_skill(self):
+        project = self.project(source=False)
+        workspace.initialize(self.source, self.home, project)
+        plugin = project / workspace.OPENCODE_PLUGIN
+        plugin.unlink()
+        custom = project / 'agent-workspace/skills/custom/knowledge'
+        custom.mkdir()
+        (custom / 'SKILL.md').write_text('custom knowledge')
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(workspace.check_workspace(project), 1)
+        self.assertIn('缺少或不安全的 OpenCode 插件', output.getvalue())
+        self.assertFalse(plugin.exists())
+        workspace.initialize(self.source, self.home, project)
+        self.assertTrue(plugin.is_file())
+        self.assertEqual((project / '.agents/skills/knowledge/SKILL.md').read_text(), 'custom knowledge')
+        self.assertEqual(workspace.check_workspace(project), 0)
 
 
 

@@ -69,7 +69,7 @@ agentdev update --status --watch  # 持续查看；结束结果保留至完成�
 agentdev update --notify none     # 本次不发系统通知
 ```
 
-`--notify auto|system|none` 默认 `auto`，Claude、Codex、agy 和普通 CLI 统一使用系统通知；`AGENTDEV_NOTIFY` 可设置默认方式，显式非 auto 参数优先。`AGENTDEV_CLIENT=claude|codex|agy` 指明调用客户端，新注册的 hook 自动传递。`--status --watch` 输出普通文本，不擦除终端历史，完成后等待 10 秒退出；日志与最终状态均保留。
+`--notify auto|system|none` 默认 `auto`，Claude、Codex、agy、OpenCode 和普通 CLI 统一使用系统通知；`AGENTDEV_NOTIFY` 可设置默认方式，显式非 auto 参数优先。`AGENTDEV_CLIENT=claude|codex|agy|opencode` 指明调用客户端，新注册的 hook 自动传递。`--status --watch` 输出普通文本，不擦除终端历史，完成后等待 10 秒退出；日志与最终状态均保留。
 
 ### 4.1 Claude Code / Codex / agy：系统通知
 
@@ -102,6 +102,7 @@ AgentDevWorkSpace · 更新成功：0.3.0 → 0.4.0
 - 保留项目原有 `AGENTS.md` 内容，标记块只引用 `agent-workspace/AGENTS.md`，通用规则同步到该独立文件，不再追加规则全文；再次初始化会替换旧的受管明文块，并迁移未被用户修改的受管入口。用户自建符号链接和已修改的受管副本保持不变。`CLAUDE.md` 和 `GEMINI.md` 均链接到项目根目录的 `AGENTS.md`，另链接 `.claude/skills/` 和 agy 官方 `.agents/skills/`；链接不可用时复制，并保留复制后被用户修改的文件。
 - init 默认注册 Claude Code、Codex 和 Antigravity CLI（agy）的 Stop / SessionStart hook，保留其他 hook；启动器始终使用安装根目录的 `app/scripts/lib/`（agy 为 `agy_hook.py`），解释器使用安装根目录的 `venv/bin/python`，`--project` 指向业务项目。即使从源码入口执行 init，也不把 hook 挂到源码目录；再次 init 会替换旧的受管源码路径。共享启动器选择项目中 custom 优先的 skill 脚本。Codex 中仍需由用户信任项目及 hook。
 - agy 使用 `.agents/hooks.json` 命名分组，`check` 按该格式校验。重复 `init` 会补齐缺失 hook，保留用户 handler 和分组开关；非法配置在刷新工作区前报错。已有项目重新运行 `agentdev init [目录]` 即可适配。
+- OpenCode V2 使用 `.opencode/plugins/agentdev-workspace.js`，不改 `opencode.json(c)`；`check` 只检查插件文件是否存在且未被修改，不检查客户端是否启用该插件。
 - Git 项目安装提交标签校验 hook（已有其他 hook 时保留）；非 Git 项目跳过。SDD 快捷脚本直接使用本机 POSIX shell。
 - `.gitignore` 忽略工作区配置、`.agent/` 和个人约束；工具生成的客户端配置和链接不纳入 Git。
 
@@ -174,17 +175,17 @@ SDD 新编号/同名检查、布局检查和知识检索覆盖已归档需求；
 ### 个人开发约束
 
 `agent-workspace/workers/<personal>/specs/constraints.md` 及同目录树内其他 Markdown 文件通过独立的
-`SessionStart` hook 加载进 Agent 上下文，按当前配置选择用户，不读取其他用户或符号链接目标。
+会话 hook 加载进 Agent 上下文，按当前配置选择用户，不读取其他用户或符号链接目标。
 通用约束优先使用 `skills/custom/sdd/constraints.md`，没有时使用 common；通用约束优先于个人约束。
-启动、恢复、clear 和 compact 后均加载，不因自定义欢迎语被绕过；配置或文件读取错误明确报告。
+加载时机由宿主决定（OpenCode 及 agy 见下节），不因自定义欢迎语被绕过；配置或文件读取错误明确报告。
 升级源码后需在目标项目执行 `agentdev init` 或更新工作区来同步 skill 和 hook；既有约束内容不会被覆盖。
 每次开发任务仍需读取最新源文件，尤其是会话内修改约束后。hook 提供约束上下文，不对任意自然语言规则作自动语义验证；spec/plan 仍须逐项检查。
 
 ## 8. 宿主接入与欢迎语
 
-Codex、Claude、Antigravity（agy）仅通过官方提供的 hook 回调或外置插件接入。不得修改宿主启动脚本或 shell 启动配置，也不得用同名函数、别名或命令包装器接管宿主启动。
+Codex、Claude、Antigravity（agy）和 OpenCode 仅通过官方提供的 hook 回调或外置插件接入。不得修改宿主启动脚本或 shell 启动配置，也不得用同名函数、别名或命令包装器接管宿主启动。
 
-欢迎语由官方 SessionStart hook 输出，显示能力和时机由客户端决定（agy 1.5.13 的显示限制见下文）；不通过启动转发脚本保证输入首条消息前展示。hook 使用项目的 `agent-workspace/skills/custom/sdd/welcome.md`（不存在时使用 common），生成版本信息和 SDD 快捷命令。欢迎语同时运行只读 `check`，包含环境及历史数据迁移提示；发现待迁移项时提示 `agentdev fix`。更新成功完成后，三个客户端统一发送系统通知。
+欢迎语由宿主会话 hook 加载，显示能力和时机由客户端决定；不通过启动转发脚本保证输入首条消息前展示。hook 使用项目的 `agent-workspace/skills/custom/sdd/welcome.md`（不存在时使用 common），生成版本信息和 SDD 快捷命令。欢迎语同时运行只读 `check`，包含环境及历史数据迁移提示；发现待迁移项时提示 `agentdev fix`。更新成功完成后，各客户端统一发送系统通知。
 
 ### Antigravity CLI（agy）
 
@@ -199,6 +200,17 @@ Codex、Claude、Antigravity（agy）仅通过官方提供的 hook 回调或外�
 - `agentdev check` 也检查 agy hook；更新仍仅在成功完成时发送一次系统通知。
 
 接口依据：[官方 hooks](https://antigravity.google/docs/hooks)、[官方 skill 发现](https://antigravity.google/docs/skills)、[metadata 上游问题 #1394](https://github.com/google-antigravity/antigravity-cli/issues/1394)。本机诊断日志确认已加载 hook，且曾触发同样的 metadata panic；配置校验和协议测试不作为 TUI 显示验收。
+
+### OpenCode V2
+
+更新 AgentDevWorkSpace 安装版后，在目标项目根目录执行 `agentdev init`。OpenCode 自动发现项目插件，从项目根目录或子目录使用；如果当前客户端尚未加载新插件，可执行 `/reload`。插件使用工作区已记录的共享 Python 和安装路径，不需要安装 Node 依赖或改全局 OpenCode 配置。
+
+- 欢迎语、版本及 `agentdev check` 输出在顶层会话首次进入模型调用时作为系统上下文加载，不在 TUI 显示。最新通用和当前用户的个人约束在每次常规模型调用及压缩时重新读取。
+- 顶层会话有过模型调用并进入空闲时运行 Note 与 SDD 布局校验。OpenCode 没有等价的阻断式 Stop hook；检查结果交给当前插件运行期间该会话的下一次模型调用，不撤回回复、不生成新消息自动续跑。一次性 `--standalone run` 退出后不会保留结果；需要立即查看时直接运行 `verify.py` 和 `check_layout.py`。
+- 复用 `.agents/skills/` 兼容路径，不重复生成 `.opencode/skills/`。在 OpenCode 会话内输入 `@sdd`、`@notes` 等可显式加载；项目 custom 与 common 同名时优先使用 custom。OpenCode 原生 skill 权限及来源优先级仍然生效。
+- 如需关闭 hook，可在项目 `opencode.json(c)` 的 `plugins` 数组中加入 `"-agentdev-workspace"`。已有同名文件、被修改的受管插件或符号链接不会被 `init` 覆盖。
+
+接口依据：[OpenCode 服务端插件](https://opencode.ai/docs/build/plugins/server)、[项目插件发现](https://opencode.ai/docs/plugins)、[skill 发现与权限](https://opencode.ai/docs/skills)。
 
 ## 9. 版本与发布
 
@@ -237,7 +249,8 @@ scripts/lib/installer.py   全局安装、运行时、PATH 与安装锁
 scripts/lib/repository.py  独立 master 工作树安装与 Git 改动风险检查
 scripts/lib/setup.py       仅供根 setup.sh 调用的安装实现
 scripts/lib/workspace.py   工作区初始化、只读检查及链接/复制
-scripts/lib/run_skill.py   共享 hook 分发（claude / codex / agy）
+scripts/lib/run_skill.py   共享 hook 分发（claude / codex / agy / opencode）
+scripts/lib/opencode.js    OpenCode V2 项目插件模板
 scripts/lib/agy_hook.py    agy 官方 hook 请求和响应适配
 scripts/lib/deps.sh        共享依赖清单与手动依赖安装辅助入口
 scripts/lib/               bootstrap、旧 Note 迁移、shell 路径辅助

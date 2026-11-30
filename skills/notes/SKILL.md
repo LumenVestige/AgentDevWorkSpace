@@ -52,6 +52,8 @@ agent-workspace/.agent/env/venv/bin/python agent-workspace/skills/common/notes/c
 agent-workspace/.agent/env/venv/bin/python agent-workspace/skills/common/notes/verify.py
 ```
 
+OpenCode V2 在顶层会话空闲时通过项目插件运行该检查；结果进入下一轮模型上下文，不阻断当前回复。需要立即查看结果时，执行上面的命令。
+
 - 基线之后有提交的 hash 没出现在任何人的 Note 中时，提示写 `git-commit-change` Note；只改动各人 `notes/` 的提交不计入；
 - 未提交的改动（含未跟踪文件，不含各人 `notes/`）相对上次记录新增的文件数或行数达到 `scan.large_change` 的阈值时，提示写 `large-scale-file-change` Note；改动被提交或撤销后从记录中扣除，不会误触发；首次运行只建立记录；
 - 当前用户某个类型某个日期目录的 Note 超过 `max_notes` 时，把最早的几条按时间顺序合并为一个 `<最早一条的 HH-mm-ss>-merged.md`，使数量回到上限：每条保留全部内容和来源文件名（`<!-- source: … -->`，标题降一级），合并文件可再次参与合并；不删除内容，不处理别人的 Note；

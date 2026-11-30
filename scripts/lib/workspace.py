@@ -19,6 +19,7 @@ MARK_END = "<!-- agentskill:end -->"
 SCRIPTS = {"Stop": ("notes/verify.py", "sdd/check_layout.py"), "SessionStart": ("sdd/welcome.py", "sdd/load_constraints.py")}
 HOOK_PATHS = (".claude/settings.local.json", ".codex/hooks.json", ".agents/hooks.json")
 AGY_GROUP = "agentdev-workspace"
+OPENCODE_PLUGIN = Path('.opencode/plugins/agentdev-workspace.js')
 
 
 def git(root, *args):
@@ -144,6 +145,18 @@ def link_or_copy(target, source, managed):
     except OSError:
         shutil.copytree(source, target) if source.is_dir() else shutil.copy2(source, target)
         managed[key] = fingerprint(target)
+
+
+def register_opencode(project, source, managed):
+    path = project / OPENCODE_PLUGIN
+    key = str(path)
+    if any(p.is_symlink() for p in (path, path.parent, path.parent.parent)) or (
+            path.exists() and (not path.is_file() or managed.get(key) != fingerprint(path))):
+        print(f"保留已有 OpenCode 插件路径：{path}")
+        return
+    template = (source / 'scripts/lib/opencode.js').read_text(encoding='utf-8')
+    write_if_changed(path, template.replace('"__AGENTDEV_PROJECT__"', json.dumps(str(project))))
+    managed[key] = fingerprint(path)
 
 
 def sync_agent_rules(project, source, managed):
@@ -363,6 +376,7 @@ def initialize(source, home, project):
             target = common / name
         for directory in (".claude/skills", ".agents/skills"):
             link_or_copy(project / directory / name, target, managed)
+    register_opencode(project, source, managed)
     write_if_changed(env / "managed-links.json", json.dumps(managed, indent=2, ensure_ascii=False) + "\n")
     if not source_repository:
         append_lines(project / ".gitignore", ["/agent-workspace/config/", "/agent-workspace/.agent/", "/agent-workspace/.agent/tmp/", "/agent-workspace/workers/*/specs/", "/agent-workspace/*/specs/"])
@@ -370,7 +384,7 @@ def initialize(source, home, project):
         exclude = Path(git(project, "rev-parse", "--git-path", "info/exclude"))
         exclude = exclude if exclude.is_absolute() else project / exclude
         append_lines(exclude, ["/AGENTS.md", "/CLAUDE.md", "/GEMINI.md", "/.claude/skills/", "/.claude/settings.local.json", "/.codex/hooks.json",
-                               "/.agents/skills/", "/.agents/hooks.json"])
+                               "/.agents/skills/", "/.agents/hooks.json", f"/{OPENCODE_PLUGIN}"])
         hook = Path(git(project, "rev-parse", "--git-path", "hooks/commit-msg"))
         hook = hook if hook.is_absolute() else project / hook
         if not hook.exists() or "# agentskill" in hook.read_text(encoding="utf-8", errors="replace"):
@@ -382,6 +396,7 @@ def initialize(source, home, project):
     print(f"已初始化：{project}（agent-workspace/workers/{user}，共享运行时 {py}）")
     print("Codex 首次使用项目 hook 时，请在客户端中信任本项目及相关 hook。")
     print("Antigravity CLI（agy）使用官方 .agents/hooks.json；可在 /hooks 中确认加载。")
+    print("OpenCode V2 使用项目插件 .opencode/plugins/agentdev-workspace.js。")
 
 
 def check_workspace(project):
@@ -428,6 +443,15 @@ def check_workspace(project):
                         errors.append(f"缺少 hook：{path.relative_to(project)} {event} {script}")
         except (OSError, ValueError) as error:
             errors.append(f"hook 配置错误：{error}")
+    plugin = project / OPENCODE_PLUGIN
+    try:
+        managed = load_json(ws / '.agent/env/managed-links.json')
+        if not plugin.is_file() or any(p.is_symlink() for p in (plugin, plugin.parent, plugin.parent.parent)):
+            errors.append(f"缺少或不安全的 OpenCode 插件：{OPENCODE_PLUGIN}，请检查路径后重新执行 agentdev init")
+        elif managed.get(str(plugin)) != fingerprint(plugin):
+            errors.append(f"OpenCode 插件未受管或已修改：{OPENCODE_PLUGIN}；已保留，请检查文件后重新执行 agentdev init")
+    except (OSError, ValueError) as error:
+        errors.append(f"OpenCode 插件检查失败：{error}")
     pending = migration_issues(project, user)
     if pending:
         errors.extend(pending)
