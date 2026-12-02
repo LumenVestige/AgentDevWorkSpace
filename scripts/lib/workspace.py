@@ -431,8 +431,8 @@ def initialize(source, home, project):
     if git_root:
         exclude = Path(git(project, "rev-parse", "--git-path", "info/exclude"))
         exclude = exclude if exclude.is_absolute() else project / exclude
-        append_lines(exclude, ["/AGENTS.md", "/CLAUDE.md", "/GEMINI.md", "/.claude/skills/", "/.claude/settings.local.json", "/.codex/hooks.json",
-                               "/.agents/skills/", "/.agents/hooks.json", f"/{OPENCODE_PLUGIN}"])
+        append_lines(exclude, ["/AGENTS.md", "/CLAUDE.md", "/GEMINI.md", "/.claude/skills/", "/.claude/commands/", "/.claude/settings.local.json", "/.codex/hooks.json",
+                               "/.agents/skills/", "/.agents/hooks.json", "/.opencode/commands/", f"/{OPENCODE_PLUGIN}"])
         hook = Path(git(project, "rev-parse", "--git-path", "hooks/commit-msg"))
         hook = hook if hook.is_absolute() else project / hook
         if not hook.exists() or "# agentskill" in hook.read_text(encoding="utf-8", errors="replace"):

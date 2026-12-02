@@ -36,7 +36,7 @@ AGENTDEV_TEST_WHEELS="$PWD/tests/workspace/wheels" \
 | 测试文件 | 方法数 | 验证的行为 |
 | --- | ---: | --- |
 | `test_agy.py` | 10 | agy 命名/flat hook、幂等及禁用分组、custom 优先、公开字段传递完整欢迎语/check 与约束上下文、Stop 续跑/空闲/防循环、缺失脚本提示与只读 check；不调用模型，不验证 TUI 显示 |
-| `test_external_skills.py` | 15 | `skills/custom/package.json5` 默认生成与保留、绝对/`~/`/相对项目根目录/符号链接别名/含空格与中文路径解析、覆盖 `common` 与移除后清理/恢复、无符号链接复制回退、语法/类型/缺失 `SKILL.md`/重名/未受管冲突报错与原子保护、Claude/Codex/agy 端到端注册与执行、只读 `check` |
+| `test_external_skills.py` | 22 | `skills/custom/package.json5` 默认生成与保留、字符串与 `{cmd, dir}` 对象混用、绝对/`~/`/相对项目根目录/符号链接别名/含空格与中文路径解析、`cmd` 前缀命令注册至 `.claude/commands/` / `.opencode/commands/` / 别名 `.agents/skills/` 及上下文注入、覆盖 `common` 与修改/移除后清理恢复、旧状态迁移、无符号链接复制回退、语法/字段/`cmd` 冲突/缺失 `SKILL.md`/重名/未受管冲突报错与原子保护、`.git/info/exclude`、Claude/Codex/agy/OpenCode 四端注册与执行、只读 `check` |
 | `test_agentdev.py` | 5 | adev 别名、参数与退出码转发、shell 激活（不再重载 setup 环境）、重装后入口 |
 | `test_update_status.py` | 26 | 原子 JSON/完整字段/失败清理、三个客户端统一通知路由、成功完成通知栏显示版本与 `publish/msg`（及无 msg 兼容回退）、失败/暂停/开始静默、开关覆盖、macOS 参数/Linux 超时/无桌面与 SSH 降级、真实 Git 升级、并发两项目仅一次完成通知且各自刷新、自动 hook 共用状态、只读查询/到期退出、失败及风险终态 |
 | `test_repository.py` | 31 | 真实 master 独立安装、完整树与 dirty 源保留、忽略私有文件、暂存/未暂存/删除/未跟踪、HEAD/分支、Git 异常/超时、旧快照迁移、worktree/symlink、CLI 与欢迎语风险、阻止覆盖及只读性；同版本补齐 .git、原 commit 恢复、异常保留阻断、错误基准拒绝、下载/元数据失败回滚、现有 Git 不替换、恢复后继续升级 |

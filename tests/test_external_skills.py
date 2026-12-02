@@ -508,3 +508,270 @@ class ExternalCustomSkills(Sandbox):
                 self.assertIn("外部 skill 加载失败", res.stderr)
                 self.assertIn("路径不存在", res.stderr)
 
+    def test_object_entry_cmd_same_name_registers_commands_and_context(self):
+        ext = self.make_external_skill(
+            self.base / "ext", "auto-dev",
+            "---\nname: auto-dev\ndescription: 通过 /auto-dev 唤起外部能力\n---\n# Auto Dev\n",
+        )
+        self.write_package(
+            "[{\n"
+            '  "cmd": "auto-dev", // 前缀命令\n'
+            f'  "dir": {json.dumps(str(ext))}, // 目录\n'
+            "}]\n"
+        )
+        result = self.run_hook()
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("`/auto-dev` → `auto-dev`", context)
+        self.assertIn(str((ext / "SKILL.md").resolve()), context)
+        self.assertIn(".claude/commands/", context)
+        self.assertIn(".opencode/commands/", context)
+
+        # Skill directories remain symlinks to source (no duplicate alias directory).
+        for directory in (".claude/skills", ".agents/skills"):
+            mounted = self.root / directory / "auto-dev"
+            self.assertTrue(mounted.is_symlink())
+            self.assertEqual(mounted.resolve(), ext.resolve())
+
+        # Slash command files created for Claude Code and OpenCode V2.
+        for cmd_dir in (".claude/commands", ".opencode/commands"):
+            cmd_file = self.root / cmd_dir / "auto-dev.md"
+            self.assertTrue(cmd_file.is_file())
+            text = cmd_file.read_text(encoding="utf-8")
+            self.assertIn("description:", text)
+            self.assertIn(str((ext / "SKILL.md").resolve()), text)
+            self.assertIn("/auto-dev $ARGUMENTS", text)
+
+        # agy SessionStart injects /auto-dev mapping.
+        agy_res = self.run_agy_hook()
+        agy_msg = json.loads(agy_res.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("`/auto-dev` → `auto-dev`", agy_msg)
+
+    def test_object_entry_cmd_alias_creates_agent_skill_and_cleans_up_on_rename_or_removal(self):
+        ext = self.make_external_skill(
+            self.base / "ext", "auto-dev",
+            "---\nname: auto-dev\ndescription: 自动开发能力\n---\n# Auto Dev\n",
+        )
+        self.write_package(json.dumps([{"cmd": "ad", "dir": str(ext)}]))
+        self.run_hook()
+
+        # Original skill mounted, plus alias skill under .agents/skills/ad/ and command files.
+        self.assertEqual((self.root / ".agents/skills/auto-dev").resolve(), ext.resolve())
+        alias_md = self.root / ".agents/skills/ad/SKILL.md"
+        self.assertTrue(alias_md.is_file())
+        self.assertFalse((self.root / ".agents/skills/ad").is_symlink())
+        alias_text = alias_md.read_text(encoding="utf-8")
+        self.assertIn("name: ad", alias_text)
+        self.assertIn(str((ext / "SKILL.md").resolve()), alias_text)
+        self.assertTrue((self.root / ".claude/commands/ad.md").is_file())
+        self.assertTrue((self.root / ".opencode/commands/ad.md").is_file())
+
+        # Rename cmd: ad -> ad2
+        self.write_package(json.dumps([{"cmd": "ad2", "dir": str(ext)}]))
+        self.run_hook()
+        self.assertFalse((self.root / ".agents/skills/ad").exists())
+        self.assertFalse((self.root / ".claude/commands/ad.md").exists())
+        self.assertFalse((self.root / ".opencode/commands/ad.md").exists())
+        self.assertTrue((self.root / ".agents/skills/ad2/SKILL.md").is_file())
+        self.assertTrue((self.root / ".claude/commands/ad2.md").is_file())
+        self.assertTrue((self.root / ".opencode/commands/ad2.md").is_file())
+
+        # Drop cmd while keeping object entry with dir only
+        self.write_package(json.dumps([{"dir": str(ext)}]))
+        self.run_hook()
+        self.assertFalse((self.root / ".agents/skills/ad2").exists())
+        self.assertFalse((self.root / ".claude/commands/ad2.md").exists())
+        self.assertFalse((self.root / ".opencode/commands/ad2.md").exists())
+        self.assertEqual((self.root / ".agents/skills/auto-dev").resolve(), ext.resolve())
+
+        # Remove entry completely
+        self.write_package("[]\n")
+        self.run_hook()
+        self.assertFalse((self.root / ".agents/skills/auto-dev").exists())
+        self.assertFalse((self.root / ".claude/skills/auto-dev").exists())
+
+    def test_mixed_object_and_string_entries_and_legacy_state_migration(self):
+        legacy = self.make_external_skill(self.base / "ext", "legacy-one", "# Legacy\n")
+        self.write_package(json.dumps([str(legacy)]))
+        self.run_hook()
+        # Simulate old list-format external-skills.json state.
+        state_file = self.root / "agent-workspace/.agent/env/external-skills.json"
+        state_file.write_text(json.dumps(["legacy-one"]) + "\n", encoding="utf-8")
+
+        new_obj = self.make_external_skill(self.base / "ext", "runner", "---\nname: runner\ndescription: 任务执行\n---\n# Runner\n")
+        new_str = self.make_external_skill(self.base / "ext", "helper", "# Helper\n")
+        self.write_package(json.dumps([{"cmd": "run-task", "dir": str(new_obj)}, str(new_str)]))
+        result = self.run_hook()
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("`/run-task` → `runner`", context)
+        self.assertIn("- `helper`", context)
+        self.assertFalse((self.root / ".agents/skills/legacy-one").exists())
+        self.assertTrue((self.root / ".claude/commands/run-task.md").is_file())
+        self.assertTrue((self.root / ".opencode/commands/run-task.md").is_file())
+        self.assertTrue((self.root / ".agents/skills/run-task/SKILL.md").is_file())
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        self.assertEqual(state, {"skills": ["runner", "helper"], "commands": ["run-task"], "command_skills": ["run-task"]})
+
+    def test_cmd_validation_and_conflict_errors_are_atomic(self):
+        good = self.make_external_skill(self.base / "ext", "good-one", "# Good\n")
+        other = self.make_external_skill(self.base / "ext", "other-one", "# Other\n")
+        local_custom = self.root / "agent-workspace/skills/custom/local-cmd"
+        local_custom.mkdir(parents=True)
+        (local_custom / "SKILL.md").write_text("# Local\n", encoding="utf-8")
+
+        cases = [
+            ("unknown key", [{"dir": str(good), "command": "foo"}], "不支持的字段"),
+            ("missing dir", [{"cmd": "foo"}], "缺少有效的非空字符串字段 dir"),
+            ("blank dir", [{"dir": "   ", "cmd": "foo"}], "缺少有效的非空字符串字段 dir"),
+            ("non-string cmd", [{"dir": str(good), "cmd": 42}], "cmd 必须是非空字符串"),
+            ("blank cmd", [{"dir": str(good), "cmd": "   "}], "cmd 必须是非空字符串"),
+            ("leading slash cmd", [{"dir": str(good), "cmd": "/auto-dev"}], "不能包含前导 /"),
+            ("space in cmd", [{"dir": str(good), "cmd": "auto dev"}], "cmd 格式无效"),
+            ("traversal in cmd", [{"dir": str(good), "cmd": "../bad"}], "cmd 格式无效"),
+            ("duplicate cmd case-insensitive", [{"dir": str(good), "cmd": "Auto-Dev"}, {"dir": str(other), "cmd": "auto-dev"}], "cmd 重复冲突"),
+            ("cmd collides with other external skill", [{"dir": str(good), "cmd": "other-one"}, {"dir": str(other)}], "与其他外部 skill 重名冲突"),
+            ("cmd collides with local custom skill", [{"dir": str(good), "cmd": "local-cmd"}], "与本地 custom skill 重名冲突"),
+            ("cmd collides with common skill", [{"dir": str(good), "cmd": "sdd"}], "与通用 skill 重名冲突"),
+        ]
+        for label, payload, expected in cases:
+            with self.subTest(label=label):
+                self.write_package(json.dumps(payload))
+                res = self.run_hook(success=False)
+                self.assertIn("外部 skill 加载失败", res.stderr)
+                self.assertIn(expected, res.stderr)
+                self.assertFalse((self.root / ".claude/skills/good-one").exists())
+                self.assertFalse((self.root / ".claude/commands").exists())
+                self.assertFalse((self.root / ".opencode/commands").exists())
+
+    def test_unmanaged_command_file_and_alias_skill_conflict_protection(self):
+        ext = self.make_external_skill(self.base / "ext", "auto-dev", "---\nname: auto-dev\ndescription: 自动开发\n---\n# Auto Dev\n")
+        self.write_package(json.dumps([{"cmd": "ad", "dir": str(ext)}]))
+
+        # Unmanaged .claude/commands/ad.md
+        claude_cmd = self.root / ".claude/commands/ad.md"
+        claude_cmd.parent.mkdir(parents=True, exist_ok=True)
+        claude_cmd.write_text("USER CLAUDE CMD", encoding="utf-8")
+        err = self.run_hook(success=False).stderr
+        self.assertIn("未受管", err)
+        self.assertEqual(claude_cmd.read_text(encoding="utf-8"), "USER CLAUDE CMD")
+        self.assertFalse((self.root / ".opencode/commands/ad.md").exists())
+        claude_cmd.unlink()
+
+        # Unmanaged .opencode/commands/ad.md
+        opencode_cmd = self.root / ".opencode/commands/ad.md"
+        opencode_cmd.parent.mkdir(parents=True, exist_ok=True)
+        opencode_cmd.write_text("USER OPENCODE CMD", encoding="utf-8")
+        err = self.run_hook(success=False).stderr
+        self.assertIn("未受管", err)
+        self.assertEqual(opencode_cmd.read_text(encoding="utf-8"), "USER OPENCODE CMD")
+        opencode_cmd.unlink()
+
+        # Unmanaged .agents/skills/ad/
+        alias_dir = self.root / ".agents/skills/ad"
+        alias_dir.mkdir(parents=True, exist_ok=True)
+        (alias_dir / "SKILL.md").write_text("USER ALIAS SKILL", encoding="utf-8")
+        err = self.run_hook(success=False).stderr
+        self.assertIn("未受管", err)
+        self.assertEqual((alias_dir / "SKILL.md").read_text(encoding="utf-8"), "USER ALIAS SKILL")
+        shutil.rmtree(alias_dir)
+
+        # Sync cleanly, then simulate user editing managed .opencode/commands/ad.md -> protected on re-sync & check.
+        self.run_hook(success=True)
+        opencode_cmd.write_text("USER EDITED MANAGED CMD", encoding="utf-8")
+        err = self.run_hook(success=False).stderr
+        self.assertIn("未受管", err)
+        self.assertEqual(opencode_cmd.read_text(encoding="utf-8"), "USER EDITED MANAGED CMD")
+
+        before = snapshot(self.root)
+        check_res = self.run_command(
+            [sys.executable, "-B", ROOT / "skills/_custom_skills.py", "--check", self.root],
+            success=False,
+        )
+        self.assertIn("未受管", check_res.stderr)
+        self.assertEqual(snapshot(self.root), before)
+
+    def test_init_excludes_command_dirs_and_syncs_object_entries(self):
+        project = self.base / "cmd-init-project"
+        project.mkdir()
+        self.git("init", "-q", "-b", "master", project)
+        ext = self.make_external_skill(
+            self.base / "ext", "auto-dev",
+            "---\nname: auto-dev\ndescription: 外部自动开发\n---\n# Auto Dev\n",
+        )
+        package = project / "agent-workspace/skills/custom/package.json5"
+        package.parent.mkdir(parents=True)
+        package.write_text(json.dumps([{"cmd": "auto-dev", "dir": str(ext)}]) + "\n", encoding="utf-8")
+
+        self.init_project(project)
+        exclude_lines = (project / ".git/info/exclude").read_text(encoding="utf-8").splitlines()
+        self.assertIn("/.claude/commands/", exclude_lines)
+        self.assertIn("/.opencode/commands/", exclude_lines)
+        self.assertTrue((project / ".claude/commands/auto-dev.md").is_file())
+        self.assertTrue((project / ".opencode/commands/auto-dev.md").is_file())
+        self.assertEqual((project / ".claude/skills/auto-dev").resolve(), ext.resolve())
+        self.assertEqual((project / ".agents/skills/auto-dev").resolve(), ext.resolve())
+
+    def test_all_four_clients_claude_codex_agy_opencode_cmd_registration(self):
+        ext = self.make_external_skill(
+            self.base / "ext", "auto-dev",
+            "---\nname: auto-dev\ndescription: 四端前缀命令测试\n---\n# Auto Dev\n",
+        )
+        self.write_package(json.dumps([{"cmd": "ad", "dir": str(ext)}]))
+        for relative in workspace.HOOK_PATHS:
+            workspace.register_hooks(self.root / relative, {}, sys.executable, ROOT, self.root)
+        managed = {}
+        workspace.register_opencode(self.root, ROOT, managed)
+        (self.root / "agent-workspace/.agent/env/managed-links.json").write_text(
+            json.dumps(managed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8",
+        )
+
+        # 1. Claude & 2. Codex SessionStart hooks
+        for client in ("claude", "codex"):
+            res = self.run_hook(client=client)
+            ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("`/ad` → `auto-dev`", ctx, client)
+            self.assertIn("四端前缀命令测试", ctx, client)
+
+        # 3. Antigravity (agy) SessionStart hook
+        agy_res = self.run_agy_hook()
+        agy_msg = json.loads(agy_res.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("`/ad` → `auto-dev`", agy_msg)
+        self.assertIn("四端前缀命令测试", agy_msg)
+
+        # Verify client-specific command / skill registration targets
+        self.assertTrue((self.root / ".claude/commands/ad.md").is_file())
+        self.assertTrue((self.root / ".opencode/commands/ad.md").is_file())
+        self.assertTrue((self.root / ".agents/skills/ad/SKILL.md").is_file())
+        self.assertEqual((self.root / ".claude/skills/auto-dev").resolve(), ext.resolve())
+        self.assertEqual((self.root / ".agents/skills/auto-dev").resolve(), ext.resolve())
+
+        # 4. OpenCode V2 plugin context + compaction hooks
+        if shutil.which("node"):
+            source = (self.root / workspace.OPENCODE_PLUGIN).read_text(encoding="utf-8").replace(
+                'import { Plugin } from "@opencode/plugin"',
+                "const Plugin = { define: (plugin) => plugin }",
+            )
+            plugin_mod = self.base / "opencode-ext-plugin.mjs"
+            plugin_mod.write_text(source, encoding="utf-8")
+            runner = self.base / "run-opencode-ext.mjs"
+            runner.write_text(
+                "import assert from 'node:assert/strict'\n"
+                "import plugin from './opencode-ext-plugin.mjs'\n"
+                "const [directory] = process.argv.slice(2)\n"
+                "const hooks = {}\n"
+                "const close = await plugin.setup({\n"
+                "  location: { directory },\n"
+                "  session: { hook: async (n, cb) => { hooks[n] = cb }, get: async () => ({ parentID: 'p' }) },\n"
+                "  event: { subscribe: async function* () {} },\n"
+                "})\n"
+                "for (const name of ['context', 'compaction']) {\n"
+                "  const ev = { sessionID: 's1', system: [] }\n"
+                "  await hooks[name](ev)\n"
+                "  const text = ev.system.map((p) => p.text).join('\\n')\n"
+                "  assert.match(text, /`\\/ad` → `auto-dev`/)\n"
+                "  assert.match(text, /四端前缀命令测试/)\n"
+                "}\n"
+                "close()\n",
+                encoding="utf-8",
+            )
+            self.run_command(["node", runner, self.root])
+
