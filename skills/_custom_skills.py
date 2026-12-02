@@ -22,7 +22,7 @@ CMD_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 PACKAGE_RELATIVE = Path("agent-workspace/skills/custom/package.json5")
 DEFAULT_PACKAGE_JSON5 = (
     "// 外部自定义 skill 清单（JSON5 数组）。\n"
-    "// 每项支持对象 { \"cmd\": \"auto-dev\", \"dir\": \"/path/to/skill\", \"desc\": \"命令说明\" }\n"
+    "// 每项支持对象 { \"cmd\": \"my-command\", \"dir\": \"/path/to/skill\", \"desc\": \"命令说明\" }\n"
     "// （dir 必填且目录内须含 SKILL.md；cmd 可选，注册为前缀命令；desc 可选，作为命令描述及欢迎语表格用途说明），\n"
     "// 或兼容直接填写字符串目录路径（支持绝对路径、~/ 路径或相对项目根目录的路径）。\n"
     "// 启动 Agent 时自动按此清单装载外部 skill 并注册前缀命令；加载失败、与数组内或 skills/custom/<name> 重名时报错，允许覆盖 skills/common/<name>。\n"
@@ -293,7 +293,7 @@ def _parse_package_entry(entry, index):
                 raise ValueError(f"package.json5 第 {index} 项的 cmd 包含非法字符")
             if cmd.startswith("/"):
                 raise ValueError(
-                    f"package.json5 第 {index} 项的 cmd 不能包含前导 /，请直接填写命令名（如 auto-dev）：{cmd!r}"
+                    f"package.json5 第 {index} 项的 cmd 不能包含前导 /，请直接填写命令名：{cmd!r}"
                 )
             if not CMD_PATTERN.match(cmd):
                 raise ValueError(

@@ -91,7 +91,9 @@ class ExternalCustomSkills(Sandbox):
         package = project / "agent-workspace/skills/custom/package.json5"
         self.assertTrue(package.is_file())
         import json5
-        self.assertEqual(json5.loads(package.read_text(encoding="utf-8")), [])
+        default_text = package.read_text(encoding="utf-8")
+        self.assertEqual(json5.loads(default_text), [])
+        self.assertNotIn("auto-dev", default_text)
 
         ext = self.make_external_skill(self.base / "ext", "my-lint", "---\nname: my-lint\ndescription: 代码风格检查\n---\n# Lint\n")
         custom_text = f"// keep my comment\n[\n  {json.dumps(str(ext))},\n]\n"
@@ -891,5 +893,4 @@ class ExternalCustomSkills(Sandbox):
         self.assertIn("$auto-dev", wrapper)
         # Legacy managed entry removed from .agents/skills.json while preserving user's entry.
         self.assertEqual(json.loads(manifest.read_text(encoding="utf-8")), {"entries": [user_entry]})
-
 
