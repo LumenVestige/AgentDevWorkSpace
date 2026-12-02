@@ -67,6 +67,22 @@ class ExternalCustomSkills(Sandbox):
                 contextlib.redirect_stdout(io.StringIO()):
             workspace.initialize(self.source, self.home, project)
 
+    def assert_external_mounted(self, project, name, ext_dir, *, claude_symlink=True):
+        claude = project / ".claude/skills" / name
+        if claude_symlink:
+            self.assertTrue(claude.is_symlink())
+            self.assertEqual(claude.resolve(), ext_dir.resolve())
+        else:
+            self.assertTrue(claude.is_dir())
+            self.assertFalse(claude.is_symlink())
+        agent = project / ".agents/skills" / name
+        self.assertTrue(agent.is_dir())
+        self.assertFalse(agent.is_symlink())
+        wrapper = (agent / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn(f"name: {name}", wrapper)
+        self.assertIn(str((ext_dir / "SKILL.md").resolve()), wrapper)
+        return wrapper
+
     def test_init_creates_default_package_json5_and_preserves_existing(self):
         project = self.base / "fresh-project"
         project.mkdir()
@@ -82,10 +98,7 @@ class ExternalCustomSkills(Sandbox):
         package.write_text(custom_text, encoding="utf-8")
         self.init_project(project)
         self.assertEqual(package.read_text(encoding="utf-8"), custom_text)
-        for directory in (".claude/skills", ".agents/skills"):
-            target = project / directory / "my-lint"
-            self.assertTrue(target.is_symlink())
-            self.assertEqual(target.resolve(), ext.resolve())
+        self.assert_external_mounted(project, "my-lint", ext)
 
     def test_session_start_resolves_abs_tilde_and_relative_paths_and_injects_context(self):
         abs_skill = self.make_external_skill(
@@ -122,10 +135,7 @@ class ExternalCustomSkills(Sandbox):
             ("release-helper", tilde_skill),
             ("local-ext", rel_skill),
         ):
-            for directory in (".claude/skills", ".agents/skills"):
-                mounted = self.root / directory / name
-                self.assertTrue(mounted.is_symlink())
-                self.assertEqual(mounted.resolve(), expected_path.resolve())
+            self.assert_external_mounted(self.root, name, expected_path)
 
     def test_override_common_skill_and_restore_and_cleanup_on_removal(self):
         # Seed managed common links as init would.
@@ -141,9 +151,8 @@ class ExternalCustomSkills(Sandbox):
         self.write_package(json.dumps([str(ext_sdd), str(ext_extra)]))
         self.run_hook()
 
-        for directory in (".claude/skills", ".agents/skills"):
-            self.assertEqual((self.root / directory / "sdd").resolve(), ext_sdd.resolve())
-            self.assertEqual((self.root / directory / "extra-tool").resolve(), ext_extra.resolve())
+        self.assert_external_mounted(self.root, "sdd", ext_sdd)
+        self.assert_external_mounted(self.root, "extra-tool", ext_extra)
 
         # Remove both from package.json5 -> sdd restored to common, extra-tool cleaned up.
         self.write_package("[]\n")
@@ -160,16 +169,15 @@ class ExternalCustomSkills(Sandbox):
         from _custom_skills import sync_external_skills
         with mock.patch.object(Path, "symlink_to", side_effect=OSError("no symlinks")):
             sync_external_skills(self.root)
-            for directory in (".claude/skills", ".agents/skills"):
-                mounted = self.root / directory / "copied-skill"
-                self.assertTrue(mounted.is_dir())
-                self.assertFalse(mounted.is_symlink())
-                self.assertIn("Copied V1", (mounted / "SKILL.md").read_text(encoding="utf-8"))
-            # Updating source refreshes unmodified managed copy.
+            self.assert_external_mounted(self.root, "copied-skill", ext, claude_symlink=False)
+            self.assertIn("Copied V1", (self.root / ".claude/skills/copied-skill/SKILL.md").read_text(encoding="utf-8"))
+            self.assertIn("Copied V1", (self.root / ".agents/skills/copied-skill/SKILL.md").read_text(encoding="utf-8"))
+            # Updating source refreshes unmodified managed copy and wrapper description.
             (ext / "SKILL.md").write_text("# Copied V2\n", encoding="utf-8")
             sync_external_skills(self.root)
+            self.assertIn("Copied V2", (self.root / ".claude/skills/copied-skill/SKILL.md").read_text(encoding="utf-8"))
             self.assertIn("Copied V2", (self.root / ".agents/skills/copied-skill/SKILL.md").read_text(encoding="utf-8"))
-            # Removing cleans up unmodified managed copy.
+            # Removing cleans up unmodified managed copy and wrapper dir.
             self.write_package("[]\n")
             sync_external_skills(self.root)
             for directory in (".claude/skills", ".agents/skills"):
@@ -340,9 +348,8 @@ class ExternalCustomSkills(Sandbox):
         self.assertIn("带空格与中文描述", context)
         self.assertIn("子目录技能", context)
         self.assertIn("单引号说明", context)
-        for directory in (".claude/skills", ".agents/skills"):
-            self.assertEqual((self.root / directory / "代码审查 skill").resolve(), real_target.resolve())
-            self.assertEqual((self.root / directory / "子目录技能").resolve(), rel_dir.resolve())
+        self.assert_external_mounted(self.root, "代码审查 skill", real_target)
+        self.assert_external_mounted(self.root, "子目录技能", rel_dir)
 
     def test_edge_case_package_and_skill_failures(self):
         # Broken symlink entry
@@ -407,8 +414,7 @@ class ExternalCustomSkills(Sandbox):
         package.write_text(json.dumps([str(ext_sdd)]) + "\n", encoding="utf-8")
 
         self.init_project(project)
-        for directory in (".claude/skills", ".agents/skills"):
-            self.assertEqual((project / directory / "sdd").resolve(), ext_sdd.resolve())
+        self.assert_external_mounted(project, "sdd", ext_sdd)
 
         package.write_text("[]\n", encoding="utf-8")
         self.init_project(project)
@@ -426,7 +432,7 @@ class ExternalCustomSkills(Sandbox):
 
         sync_res = self.run_command([sys.executable, "-B", ROOT / "skills/_custom_skills.py", "--sync", self.root])
         self.assertEqual(json.loads(sync_res.stdout)[0]["name"], "cli-skill")
-        self.assertEqual((self.root / ".agents/skills/cli-skill").resolve(), ext.resolve())
+        self.assert_external_mounted(self.root, "cli-skill", ext)
 
         self.write_package('["./nope"]\n')
         fail_res = self.run_command(
@@ -476,8 +482,7 @@ class ExternalCustomSkills(Sandbox):
             else:
                 self.assertIn("端到端外部技能", data["hookSpecificOutput"]["additionalContext"])
 
-        for directory in (".claude/skills", ".agents/skills"):
-            self.assertEqual((project / directory / "e2e-ext").resolve(), ext.resolve())
+        self.assert_external_mounted(project, "e2e-ext", ext)
 
         check_ok = subprocess.run([str(cli), "check"], cwd=project, env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(check_ok.returncode, 0, check_ok.stdout + check_ok.stderr)
@@ -526,20 +531,30 @@ class ExternalCustomSkills(Sandbox):
         self.assertIn(".claude/commands/", context)
         self.assertIn(".opencode/commands/", context)
 
-        # Skill directories remain symlinks to source (no duplicate alias directory).
-        for directory in (".claude/skills", ".agents/skills"):
-            mounted = self.root / directory / "auto-dev"
-            self.assertTrue(mounted.is_symlink())
-            self.assertEqual(mounted.resolve(), ext.resolve())
+        # .claude/skills uses symlink; .agents/skills uses real managed wrapper dir (no duplicate alias directory).
+        self.assert_external_mounted(self.root, "auto-dev", ext)
 
-        # Slash command files created for Claude Code and OpenCode V2.
-        for cmd_dir in (".claude/commands", ".opencode/commands"):
-            cmd_file = self.root / cmd_dir / "auto-dev.md"
-            self.assertTrue(cmd_file.is_file())
-            text = cmd_file.read_text(encoding="utf-8")
-            self.assertIn("description:", text)
-            self.assertIn(str((ext / "SKILL.md").resolve()), text)
-            self.assertIn("/auto-dev $ARGUMENTS", text)
+        # Claude Code already exposes .claude/skills/auto-dev as /auto-dev; do NOT duplicate in .claude/commands/.
+        self.assertFalse((self.root / ".claude/commands/auto-dev.md").exists())
+        opencode_cmd = self.root / ".opencode/commands/auto-dev.md"
+        self.assertTrue(opencode_cmd.is_file())
+        text = opencode_cmd.read_text(encoding="utf-8")
+        self.assertIn("description:", text)
+        self.assertNotIn("->", text.splitlines()[1])
+        self.assertIn(str((ext / "SKILL.md").resolve()), text)
+        self.assertIn("/auto-dev $ARGUMENTS", text)
+
+        # Legacy managed duplicate .claude/commands/auto-dev.md is automatically cleaned up on sync.
+        legacy_claude = self.root / ".claude/commands/auto-dev.md"
+        legacy_claude.parent.mkdir(parents=True, exist_ok=True)
+        legacy_claude.write_text("legacy managed duplicate\n", encoding="utf-8")
+        managed_path = self.root / "agent-workspace/.agent/env/managed-links.json"
+        managed = json.loads(managed_path.read_text(encoding="utf-8"))
+        from _custom_skills import fingerprint
+        managed[str(legacy_claude)] = fingerprint(legacy_claude)
+        managed_path.write_text(json.dumps(managed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.run_hook()
+        self.assertFalse(legacy_claude.exists())
 
         # agy SessionStart injects /auto-dev mapping.
         agy_res = self.run_agy_hook()
@@ -555,7 +570,7 @@ class ExternalCustomSkills(Sandbox):
         self.run_hook()
 
         # Original skill mounted, plus alias skill under .agents/skills/ad/ and command files.
-        self.assertEqual((self.root / ".agents/skills/auto-dev").resolve(), ext.resolve())
+        self.assert_external_mounted(self.root, "auto-dev", ext)
         alias_md = self.root / ".agents/skills/ad/SKILL.md"
         self.assertTrue(alias_md.is_file())
         self.assertFalse((self.root / ".agents/skills/ad").is_symlink())
@@ -581,7 +596,7 @@ class ExternalCustomSkills(Sandbox):
         self.assertFalse((self.root / ".agents/skills/ad2").exists())
         self.assertFalse((self.root / ".claude/commands/ad2.md").exists())
         self.assertFalse((self.root / ".opencode/commands/ad2.md").exists())
-        self.assertEqual((self.root / ".agents/skills/auto-dev").resolve(), ext.resolve())
+        self.assert_external_mounted(self.root, "auto-dev", ext)
 
         # Remove entry completely
         self.write_package("[]\n")
@@ -624,6 +639,8 @@ class ExternalCustomSkills(Sandbox):
             ("blank dir", [{"dir": "   ", "cmd": "foo"}], "缺少有效的非空字符串字段 dir"),
             ("non-string cmd", [{"dir": str(good), "cmd": 42}], "cmd 必须是非空字符串"),
             ("blank cmd", [{"dir": str(good), "cmd": "   "}], "cmd 必须是非空字符串"),
+            ("non-string desc", [{"dir": str(good), "cmd": "ok-cmd", "desc": 123}], "desc 必须是非空字符串"),
+            ("blank desc", [{"dir": str(good), "cmd": "ok-cmd", "desc": "   "}], "desc 必须是非空字符串"),
             ("leading slash cmd", [{"dir": str(good), "cmd": "/auto-dev"}], "不能包含前导 /"),
             ("space in cmd", [{"dir": str(good), "cmd": "auto dev"}], "cmd 格式无效"),
             ("traversal in cmd", [{"dir": str(good), "cmd": "../bad"}], "cmd 格式无效"),
@@ -705,10 +722,10 @@ class ExternalCustomSkills(Sandbox):
         exclude_lines = (project / ".git/info/exclude").read_text(encoding="utf-8").splitlines()
         self.assertIn("/.claude/commands/", exclude_lines)
         self.assertIn("/.opencode/commands/", exclude_lines)
-        self.assertTrue((project / ".claude/commands/auto-dev.md").is_file())
+        self.assertIn("/.agents/skills.json", exclude_lines)
+        self.assertFalse((project / ".claude/commands/auto-dev.md").exists())
         self.assertTrue((project / ".opencode/commands/auto-dev.md").is_file())
-        self.assertEqual((project / ".claude/skills/auto-dev").resolve(), ext.resolve())
-        self.assertEqual((project / ".agents/skills/auto-dev").resolve(), ext.resolve())
+        self.assert_external_mounted(project, "auto-dev", ext)
 
     def test_all_four_clients_claude_codex_agy_opencode_cmd_registration(self):
         ext = self.make_external_skill(
@@ -725,11 +742,16 @@ class ExternalCustomSkills(Sandbox):
         )
 
         # 1. Claude & 2. Codex SessionStart hooks
-        for client in ("claude", "codex"):
-            res = self.run_hook(client=client)
-            ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
-            self.assertIn("`/ad` → `auto-dev`", ctx, client)
-            self.assertIn("四端前缀命令测试", ctx, client)
+        claude_res = self.run_hook(client="claude")
+        claude_ctx = json.loads(claude_res.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("`/ad` → `auto-dev`", claude_ctx)
+        self.assertIn("四端前缀命令测试", claude_ctx)
+
+        codex_res = self.run_hook(client="codex")
+        codex_ctx = json.loads(codex_res.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("`$ad`（等价于 `/ad`）→ `auto-dev`", codex_ctx)
+        self.assertIn("Codex CLI", codex_ctx)
+        self.assertIn("四端前缀命令测试", codex_ctx)
 
         # 3. Antigravity (agy) SessionStart hook
         agy_res = self.run_agy_hook()
@@ -741,8 +763,7 @@ class ExternalCustomSkills(Sandbox):
         self.assertTrue((self.root / ".claude/commands/ad.md").is_file())
         self.assertTrue((self.root / ".opencode/commands/ad.md").is_file())
         self.assertTrue((self.root / ".agents/skills/ad/SKILL.md").is_file())
-        self.assertEqual((self.root / ".claude/skills/auto-dev").resolve(), ext.resolve())
-        self.assertEqual((self.root / ".agents/skills/auto-dev").resolve(), ext.resolve())
+        self.assert_external_mounted(self.root, "auto-dev", ext)
 
         # 4. OpenCode V2 plugin context + compaction hooks
         if shutil.which("node"):
@@ -774,4 +795,101 @@ class ExternalCustomSkills(Sandbox):
                 encoding="utf-8",
             )
             self.run_command(["node", runner, self.root])
+
+    def test_desc_overrides_command_description_and_appears_in_welcome_table(self):
+        ext_with_desc = self.make_external_skill(
+            self.base / "ext", "auto-dev",
+            "---\nname: auto-dev\ndescription: 原始冗长 SKILL 描述\n---\n# Auto Dev\n",
+        )
+        ext_alias_desc = self.make_external_skill(
+            self.base / "ext", "reviewer",
+            "---\nname: reviewer\ndescription: 原始评审描述\n---\n# Reviewer\n",
+        )
+        ext_no_desc = self.make_external_skill(
+            self.base / "ext", "quick-note",
+            "---\nname: quick-note\ndescription: 无显式 desc 时回退的技能摘要\n---\n# Quick Note\n",
+        )
+        ext_no_cmd = self.make_external_skill(
+            self.base / "ext", "bg-helper",
+            "---\nname: bg-helper\ndescription: 后台技能\n---\n# BG\n",
+        )
+        self.write_package(json.dumps([
+            {"cmd": "auto-dev", "dir": str(ext_with_desc), "desc": "调用桌面端 Hermes 能力"},
+            {"cmd": "rv", "dir": str(ext_alias_desc), "desc": "快速代码评审"},
+            {"cmd": "quick-note", "dir": str(ext_no_desc)},
+            {"dir": str(ext_no_cmd), "desc": "不带 cmd 不上表"},
+        ], ensure_ascii=False))
+
+        res = self.run_hook(client="claude")
+        ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("调用桌面端 Hermes 能力", ctx)
+        self.assertNotIn("原始冗长 SKILL 描述", ctx)
+        self.assertIn("快速代码评审", ctx)
+        self.assertNotIn("原始评审描述", ctx)
+        self.assertIn("无显式 desc 时回退的技能摘要", ctx)
+
+        # Command files & .agents/skills/ wrapper SKILL.md use explicit desc
+        opencode_auto = (self.root / ".opencode/commands/auto-dev.md").read_text(encoding="utf-8")
+        self.assertIn("调用桌面端 Hermes 能力", opencode_auto)
+        self.assertNotIn("原始冗长 SKILL 描述", opencode_auto)
+        agent_auto = (self.root / ".agents/skills/auto-dev/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("调用桌面端 Hermes 能力", agent_auto)
+        self.assertNotIn("原始冗长 SKILL 描述", agent_auto)
+        claude_rv = (self.root / ".claude/commands/rv.md").read_text(encoding="utf-8")
+        self.assertIn("快速代码评审", claude_rv)
+        self.assertNotIn("原始评审描述", claude_rv)
+        alias_rv = (self.root / ".agents/skills/rv/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("快速代码评审", alias_rv)
+
+        # Welcome hook appends external commands into the SDD shortcut table (Claude: /cmd, Codex: $cmd).
+        for client, prefix in (("claude", "/"), ("codex", "$")):
+            welcome_res = self.run_command(
+                [sys.executable, "-B", ROOT / "scripts/lib/run_skill.py", "--agentdev",
+                 "--client", client, "--project", self.root, "sdd/welcome.py"],
+                cwd=self.root,
+            )
+            msg = json.loads(welcome_res.stdout)["systemMessage"]
+            self.assertIn(f"{prefix}auto-dev", msg)
+            self.assertIn("调用桌面端 Hermes 能力", msg)
+            self.assertIn(f"{prefix}auto-dev <指令>", msg)
+            self.assertIn(f"{prefix}rv", msg)
+            self.assertIn("快速代码评审", msg)
+            self.assertIn(f"{prefix}quick-note", msg)
+            self.assertIn("无显式 desc 时回退的技能摘", msg)
+            self.assertNotIn("不带 cmd 不上表", msg)
+            table_lines = [line for line in msg.splitlines() if line.startswith(("│", "┌", "├", "└"))]
+            self.assertTrue(table_lines)
+            from sdd.render_welcome import display_width
+            self.assertEqual(len({display_width(line) for line in table_lines}), 1)
+
+    def test_agent_skill_wrapper_upgrades_legacy_symlink_and_cleans_legacy_manifest(self):
+        ext = self.make_external_skill(
+            self.base / "ext", "auto-dev",
+            "---\nname: auto-dev\ndescription: 原始描述\n---\n# Auto Dev\n",
+        )
+        # Simulate pre-0.3.31 managed symlink under .agents/skills/auto-dev and legacy .agents/skills.json.
+        legacy_link = self.root / ".agents/skills/auto-dev"
+        legacy_link.parent.mkdir(parents=True, exist_ok=True)
+        legacy_link.symlink_to(ext, target_is_directory=True)
+        env = self.root / "agent-workspace/.agent/env"
+        (env / "managed-links.json").write_text(json.dumps({str(legacy_link): "symlink"}), encoding="utf-8")
+        legacy_entry = {"path": str(ext.resolve().parent), "include_only": ["auto-dev"]}
+        user_entry = {"path": "/custom/user/skills", "include_only": ["my-own"]}
+        manifest = self.root / ".agents/skills.json"
+        manifest.write_text(json.dumps({"entries": [user_entry, legacy_entry]}), encoding="utf-8")
+        (env / "external-skills.json").write_text(
+            json.dumps({"skills": ["auto-dev"], "commands": ["auto-dev"], "command_skills": [], "agy_entries": [legacy_entry]}),
+            encoding="utf-8",
+        )
+
+        self.write_package(json.dumps([{"cmd": "auto-dev", "dir": str(ext), "desc": "AgentWorkFlow 工作流"}], ensure_ascii=False))
+        self.run_hook(client="agy")
+
+        wrapper = self.assert_external_mounted(self.root, "auto-dev", ext)
+        self.assertIn("AgentWorkFlow 工作流", wrapper)
+        self.assertIn("/auto-dev", wrapper)
+        self.assertIn("$auto-dev", wrapper)
+        # Legacy managed entry removed from .agents/skills.json while preserving user's entry.
+        self.assertEqual(json.loads(manifest.read_text(encoding="utf-8")), {"entries": [user_entry]})
+
 

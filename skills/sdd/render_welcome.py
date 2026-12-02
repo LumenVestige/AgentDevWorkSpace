@@ -87,7 +87,7 @@ def render_version(line, color):
     return f"{icon} {paint(line, code, color)}"
 
 
-def render_welcome(text, version="", color=False, columns=80):
+def render_welcome(text, version="", color=False, columns=80, extra_rows=None):
     lines = text.strip().splitlines()
     output = []
     if lines and lines[0].startswith("# "):
@@ -97,6 +97,7 @@ def render_welcome(text, version="", color=False, columns=80):
     if version:
         output.extend(render_version(line, color) for line in version.splitlines())
     index = 0
+    pending_rows = [list(row) for row in (extra_rows or []) if len(row) == 3]
     while index < len(lines):
         line = lines[index]
         if (line.strip().startswith("|") and index + 1 < len(lines)
@@ -107,6 +108,9 @@ def render_welcome(text, version="", color=False, columns=80):
             while index < len(lines) and lines[index].strip().startswith("|") and len(cells(lines[index])) == len(rows[0]):
                 rows.append(cells(lines[index]))
                 index += 1
+            if pending_rows and len(rows[0]) == 3:
+                rows.extend(pending_rows)
+                pending_rows = []
             output.append(render_table(rows, columns, color))
             continue
         if line.startswith("## "):
@@ -118,6 +122,23 @@ def render_welcome(text, version="", color=False, columns=80):
     return "\n".join(output).strip()
 
 
+def _external_rows_for_file(welcome_file):
+    try:
+        resolved = Path(welcome_file).resolve()
+        ws = next((parent for parent in resolved.parents if parent.name == "agent-workspace"), None)
+        if ws is None:
+            return []
+        shared = ws / "skills/common"
+        if not (shared / "_custom_skills.py").is_file():
+            return []
+        if str(shared) not in sys.path:
+            sys.path.insert(0, str(shared))
+        from _custom_skills import welcome_command_rows
+        return welcome_command_rows(ws.parent, client=os.environ.get("AGENTDEV_CLIENT"))
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--file", required=True, type=Path)
@@ -125,7 +146,8 @@ def main():
     args = parser.parse_args()
     color = sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.environ.get("TERM") != "dumb"
     text = args.file.read_text(encoding="utf-8")
-    print("\n" + render_welcome(text, args.version_line, color, shutil.get_terminal_size().columns) + "\n")
+    extra_rows = _external_rows_for_file(args.file)
+    print("\n" + render_welcome(text, args.version_line, color, shutil.get_terminal_size().columns, extra_rows=extra_rows) + "\n")
 
 
 if __name__ == "__main__":

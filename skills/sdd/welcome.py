@@ -8,6 +8,7 @@ update.py 不可用时只显示本地版本（agentskill-path 指向的 AgentDev
 读不到 welcome.md 时不输出，不影响会话。
 """
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -18,6 +19,11 @@ HERE = Path(__file__).resolve().parent  # agent-workspace/skills/<common|custom>
 shared = HERE.parent if (HERE.parent / "_version.py").is_file() else HERE.parent.parent / "common"
 sys.path.insert(0, str(shared))
 from _version import parse_version, format_version
+
+try:
+    from _custom_skills import welcome_command_rows
+except ImportError:
+    welcome_command_rows = None
 
 try:
     from render_welcome import render_welcome
@@ -87,8 +93,9 @@ def workspace_check():
 
 
 line = version_line()
+extra_rows = welcome_command_rows(WS.parent, client=os.environ.get("AGENTDEV_CLIENT")) if welcome_command_rows is not None else []
 if render_welcome is not None:
-    text = render_welcome(text, line)
+    text = render_welcome(text, line, extra_rows=extra_rows)
 elif line:
     text = f"{line}\n\n{text}"
 text += "\n\n" + workspace_check()

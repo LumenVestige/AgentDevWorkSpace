@@ -11,13 +11,19 @@ import sys
 sys.dont_write_bytecode = True
 
 SKILL_DIRS = (".claude/skills", ".agents/skills")
-COMMAND_DIRS = (".claude/commands", ".opencode/commands")
-ALLOWED_ENTRY_KEYS = frozenset({"dir", "cmd"})
+CLAUDE_SKILL_DIR = ".claude/skills"
+AGENT_SKILL_DIR = ".agents/skills"
+CLAUDE_COMMAND_DIR = ".claude/commands"
+OPENCODE_COMMAND_DIR = ".opencode/commands"
+COMMAND_DIRS = (CLAUDE_COMMAND_DIR, OPENCODE_COMMAND_DIR)
+AGY_SKILLS_MANIFEST = Path(".agents/skills.json")
+ALLOWED_ENTRY_KEYS = frozenset({"dir", "cmd", "desc"})
 CMD_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 PACKAGE_RELATIVE = Path("agent-workspace/skills/custom/package.json5")
 DEFAULT_PACKAGE_JSON5 = (
     "// 外部自定义 skill 清单（JSON5 数组）。\n"
-    "// 每项支持对象 { \"cmd\": \"auto-dev\", \"dir\": \"/path/to/skill\" }（dir 必填且目录内须含 SKILL.md；cmd 可选，注册为 /<cmd> 前缀命令），\n"
+    "// 每项支持对象 { \"cmd\": \"auto-dev\", \"dir\": \"/path/to/skill\", \"desc\": \"命令说明\" }\n"
+    "// （dir 必填且目录内须含 SKILL.md；cmd 可选，注册为前缀命令；desc 可选，作为命令描述及欢迎语表格用途说明），\n"
     "// 或兼容直接填写字符串目录路径（支持绝对路径、~/ 路径或相对项目根目录的路径）。\n"
     "// 启动 Agent 时自动按此清单装载外部 skill 并注册前缀命令；加载失败、与数组内或 skills/custom/<name> 重名时报错，允许覆盖 skills/common/<name>。\n"
     "[\n"
@@ -54,10 +60,10 @@ def _load_managed_links(env):
 def _load_external_state(env):
     path = env / "external-skills.json"
     if not path.exists():
-        return {"skills": [], "commands": [], "command_skills": []}
+        return {"skills": [], "commands": [], "command_skills": [], "agy_entries": []}
     data = json.loads(path.read_text(encoding="utf-8") or "[]")
     if isinstance(data, list) and all(isinstance(item, str) for item in data):
-        return {"skills": data, "commands": [], "command_skills": []}
+        return {"skills": data, "commands": [], "command_skills": [], "agy_entries": []}
     if isinstance(data, dict):
         state = {}
         for key in ("skills", "commands", "command_skills"):
@@ -65,8 +71,61 @@ def _load_external_state(env):
             if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
                 raise ValueError(f"外部 skill 状态格式错误：{path}")
             state[key] = value
+        agy_entries = data.get("agy_entries", [])
+        if not isinstance(agy_entries, list) or any(not isinstance(item, dict) for item in agy_entries):
+            raise ValueError(f"外部 skill 状态格式错误：{path}")
+        state["agy_entries"] = agy_entries
         return state
     raise ValueError(f"外部 skill 状态格式错误：{path}")
+
+
+def _build_agy_entries(skills):
+    """生成 Antigravity（agy）官方 .agents/skills.json 外部 skill 声明条目。"""
+    grouped = {}
+    for skill in skills:
+        resolved = Path(skill["path"]).resolve()
+        parent = str(resolved.parent)
+        names = grouped.setdefault(parent, [])
+        if resolved.name not in names:
+            names.append(resolved.name)
+    return [{"path": parent, "include_only": names} for parent, names in grouped.items()]
+
+
+def _load_agy_skills_manifest(path):
+    if not path.exists() and not path.is_symlink():
+        return None
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Antigravity skills 配置不是普通文件或为符号链接：{path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        raise ValueError(f"Antigravity skills 配置格式错误：{path}（{error}）") from error
+    if not isinstance(data, dict):
+        raise ValueError(f"Antigravity skills 配置必须是 JSON 对象：{path}")
+    if "entries" in data and not isinstance(data["entries"], list):
+        raise ValueError(f"Antigravity skills 配置的 entries 必须是数组：{path}")
+    return data
+
+
+def _cleanup_legacy_agy_manifest(project, previous_entries):
+    """清理旧版本在 .agents/skills.json 中写入的受管条目，保留用户自定义条目。"""
+    if not previous_entries:
+        return
+    manifest_path = project / AGY_SKILLS_MANIFEST
+    existing = _load_agy_skills_manifest(manifest_path)
+    if existing is None:
+        return
+    data = dict(existing)
+    kept = [entry for entry in data.get("entries", []) if entry not in previous_entries]
+    if kept:
+        data["entries"] = kept
+        _write_if_changed(manifest_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    else:
+        data.pop("entries", None)
+        if data:
+            _write_if_changed(manifest_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        elif manifest_path.exists():
+            manifest_path.unlink()
 
 
 def _extract_frontmatter(content):
@@ -147,7 +206,7 @@ def render_command_markdown(skill):
     desc = skill["description"] or f"Invoke external skill {name}"
     return (
         "---\n"
-        f"description: {_yaml_quote(f'/{cmd} -> {desc}')}\n"
+        f"description: {_yaml_quote(f'/{cmd}：{desc}')}\n"
         "---\n\n"
         f"<!-- managed by AgentDevWorkSpace package.json5 (skill: {name}) -->\n\n"
         f"用户已通过前缀命令 `/{cmd}` 明确唤起外部 skill `{name}`。\n"
@@ -155,6 +214,40 @@ def render_command_markdown(skill):
         "并严格按照其中的步骤执行以下指令：\n\n"
         f"/{cmd} $ARGUMENTS\n"
     )
+
+
+def render_external_skill_wrapper_markdown(skill):
+    """为 .agents/skills/<name>/SKILL.md 生成受管入口（兼容 Antigravity/Codex/OpenCode，不依赖跨工作区目录软链）。"""
+    name = skill["name"]
+    cmd = skill.get("cmd")
+    desc = skill["description"] or f"External skill {name}"
+    lines = [
+        "---",
+        f"name: {name}",
+        f"description: {_yaml_quote(desc)}",
+        "---",
+        "",
+        f"<!-- managed by AgentDevWorkSpace package.json5 (skill: {name}) -->",
+        "",
+        f"# {name}",
+        "",
+        f"本入口由 `agent-workspace/skills/custom/package.json5` 自动生成，指向外部自定义 skill `{name}`。",
+        "",
+        f"- 外部技能目录：`{skill['path']}`",
+        f"- 完整说明文件：`{skill['skill_md']}`",
+        "",
+    ]
+    if cmd:
+        lines.append(
+            f"当用户通过 `/{cmd}` 或 `${cmd}`（Codex CLI 仅支持 `${cmd}`）唤起，或触发本技能时："
+            f"请立即读取 `{skill['skill_md']}`，将 `/{cmd}` 与 `${cmd}` 均视为等价唤起前缀，"
+            "剥离该前缀后严格按该 `SKILL.md` 中的步骤执行。"
+        )
+    else:
+        lines.append(
+            f"遇到相关任务需要激活本技能时，请立即读取 `{skill['skill_md']}` 并严格按其中的步骤执行。"
+        )
+    return "\n".join(lines) + "\n"
 
 
 def render_command_skill_markdown(skill):
@@ -170,8 +263,8 @@ def render_command_skill_markdown(skill):
         f"<!-- managed by AgentDevWorkSpace package.json5 (skill: {name}) -->\n\n"
         f"# /{cmd}\n\n"
         f"本入口由 `agent-workspace/skills/custom/package.json5` 自动生成，将前缀命令 `/{cmd}` 绑定到外部 skill `{name}`。\n\n"
-        f"仅当用户通过 `/{cmd}`（或 `${cmd}`）唤起时激活：请立即读取 `{skill['skill_md']}`（目录：`{skill['path']}`），"
-        f"将用户输入中的 `/{cmd}` 前缀视为目标技能的唤起前缀并严格按该 `SKILL.md` 的流程执行。\n"
+        f"仅当用户通过 `/{cmd}` 或 `${cmd}`（Codex CLI 中自定义 skill 仅支持 `${cmd}` 前缀）唤起时激活：请立即读取 `{skill['skill_md']}`（目录：`{skill['path']}`），"
+        f"将用户输入中的 `/{cmd}` 或 `${cmd}` 前缀均视为目标技能的等价唤起前缀，剥离该前缀后严格按该 `SKILL.md` 的流程执行。\n"
     )
 
 
@@ -179,12 +272,12 @@ def _parse_package_entry(entry, index):
     if isinstance(entry, str):
         if not entry.strip():
             raise ValueError(f"package.json5 第 {index} 项必须是非空字符串路径或包含 dir 的对象")
-        return entry.strip(), None
+        return entry.strip(), None, None
     if isinstance(entry, dict):
         unknown = sorted(set(entry.keys()) - ALLOWED_ENTRY_KEYS)
         if unknown:
             raise ValueError(
-                f"package.json5 第 {index} 项包含不支持的字段：{', '.join(unknown)}（仅支持 dir、cmd）"
+                f"package.json5 第 {index} 项包含不支持的字段：{', '.join(unknown)}（仅支持 dir、cmd、desc）"
             )
         raw_dir = entry.get("dir")
         if not isinstance(raw_dir, str) or not raw_dir.strip():
@@ -206,7 +299,15 @@ def _parse_package_entry(entry, index):
                 raise ValueError(
                     f"package.json5 第 {index} 项的 cmd 格式无效（仅允许字母、数字、-、_，长度 1-64 且以字母或数字开头）：{cmd!r}"
                 )
-        return raw_path, cmd
+        desc = None
+        if "desc" in entry and entry["desc"] is not None:
+            raw_desc = entry["desc"]
+            if not isinstance(raw_desc, str) or not raw_desc.strip():
+                raise ValueError(f"package.json5 第 {index} 项的 desc 必须是非空字符串")
+            if "\x00" in raw_desc:
+                raise ValueError(f"package.json5 第 {index} 项的 desc 包含非法字符")
+            desc = re.sub(r"\s+", " ", raw_desc).strip()
+        return raw_path, cmd, desc
     raise ValueError(f"package.json5 第 {index} 项必须是非空字符串路径或包含 dir 的对象")
 
 
@@ -240,7 +341,7 @@ def resolve_external_skills(project):
     seen = {}
     seen_cmds = {}
     for index, entry in enumerate(entries, 1):
-        raw_path, cmd = _parse_package_entry(entry, index)
+        raw_path, cmd, desc = _parse_package_entry(entry, index)
         if "\x00" in raw_path:
             raise ValueError(f"package.json5 第 {index} 项包含非法字符")
         expanded = Path(raw_path).expanduser()
@@ -283,10 +384,11 @@ def resolve_external_skills(project):
             "name": name,
             "entry": raw_path,
             "cmd": cmd,
+            "desc": desc,
             "frontmatter_name": parse_skill_frontmatter_name(content),
             "path": str(resolved),
             "skill_md": str(skill_md),
-            "description": parse_skill_summary(content, name),
+            "description": desc or parse_skill_summary(content, name),
         })
 
     # 校验需要生成别名 skill 目录的 cmd 不与其他外部/本地/通用 skill 名称冲突。
@@ -367,14 +469,19 @@ def check_mount_conflicts(project, skills, managed):
                 )
         cmd = skill.get("cmd")
         if cmd:
-            for directory in COMMAND_DIRS:
-                target = project / directory / f"{cmd}.md"
-                if not _is_replaceable_managed_file(target, managed):
-                    kind = "符号链接" if target.is_symlink() else "文件或目录"
-                    raise ValueError(
-                        f"目标路径已存在未受管{kind}，无法注册前缀命令 /{cmd}：{target.relative_to(project)}"
-                    )
+            opencode_target = project / OPENCODE_COMMAND_DIR / f"{cmd}.md"
+            if not _is_replaceable_managed_file(opencode_target, managed):
+                kind = "符号链接" if opencode_target.is_symlink() else "文件或目录"
+                raise ValueError(
+                    f"目标路径已存在未受管{kind}，无法注册前缀命令 /{cmd}：{opencode_target.relative_to(project)}"
+                )
             if _needs_command_skill_alias(skill):
+                claude_target = project / CLAUDE_COMMAND_DIR / f"{cmd}.md"
+                if not _is_replaceable_managed_file(claude_target, managed):
+                    kind = "符号链接" if claude_target.is_symlink() else "文件或目录"
+                    raise ValueError(
+                        f"目标路径已存在未受管{kind}，无法注册前缀命令 /{cmd}：{claude_target.relative_to(project)}"
+                    )
                 alias_target = project / ".agents/skills" / cmd
                 if not _is_replaceable_managed_dir(alias_target, managed):
                     kind = "符号链接" if alias_target.is_symlink() else "文件或目录"
@@ -472,7 +579,9 @@ def sync_external_skills(project):
     previous = _load_external_state(env)
     check_mount_conflicts(project, skills, managed)
 
-    if not skills and not (previous["skills"] or previous["commands"] or previous["command_skills"]):
+    if not skills and not (
+        previous["skills"] or previous["commands"] or previous["command_skills"] or previous["agy_entries"]
+    ):
         return []
 
     current_names = {skill["name"] for skill in skills}
@@ -485,22 +594,30 @@ def sync_external_skills(project):
         project / ".agents/skills" / c for c in current_cmd_skills
     ]
     active_command_targets = {
-        directory: [project / directory / f"{c}.md" for c in current_cmds]
-        for directory in COMMAND_DIRS
+        CLAUDE_COMMAND_DIR: [project / CLAUDE_COMMAND_DIR / f"{c}.md" for c in current_cmd_skills],
+        OPENCODE_COMMAND_DIR: [project / OPENCODE_COMMAND_DIR / f"{c}.md" for c in current_cmds],
     }
 
     for skill in skills:
         source = Path(skill["path"])
-        for directory in SKILL_DIRS:
-            _mount_target(project / directory / skill["name"], source, managed, relative=False)
+        _mount_target(project / CLAUDE_SKILL_DIR / skill["name"], source, managed, relative=False)
+        # .agents/skills/<name>/ 使用工作区内真实受管目录，避免 Antigravity（agy）跳过跨工作区软链，
+        # 同时在 agy/Codex/OpenCode 菜单中直接展示 desc 并兼容外部 SKILL.md frontmatter。
+        _write_managed_skill_dir(
+            project / AGENT_SKILL_DIR / skill["name"],
+            render_external_skill_wrapper_markdown(skill),
+            managed,
+        )
         cmd = skill.get("cmd")
         if cmd:
             cmd_content = render_command_markdown(skill)
-            for directory in COMMAND_DIRS:
-                _write_managed_file(project / directory / f"{cmd}.md", cmd_content, managed)
+            _write_managed_file(project / OPENCODE_COMMAND_DIR / f"{cmd}.md", cmd_content, managed)
             if _needs_command_skill_alias(skill):
+                # Claude Code 已自动将 .claude/skills/<name>/SKILL.md 暴露为 /<name>，
+                # 仅当 cmd 与 skill 名称不同时写入 .claude/commands/<cmd>.md，避免重复显示两个同名命令。
+                _write_managed_file(project / CLAUDE_COMMAND_DIR / f"{cmd}.md", cmd_content, managed)
                 _write_managed_skill_dir(
-                    project / ".agents/skills" / cmd,
+                    project / AGENT_SKILL_DIR / cmd,
                     render_command_skill_markdown(skill),
                     managed,
                 )
@@ -521,15 +638,21 @@ def sync_external_skills(project):
             else:
                 _remove_managed_target(target, managed)
 
-    for cmd in previous["commands"]:
-        if cmd in current_cmds_set:
-            continue
-        for directory in COMMAND_DIRS:
-            target = project / directory / f"{cmd}.md"
-            if _is_same_target(target, active_command_targets[directory]):
+    # 清理已移除的命令文件，以及旧版本为同名 skill 冗余写入的受管 .claude/commands/<cmd>.md。
+    cleanup_cmds = list(dict.fromkeys([*previous["commands"], *current_cmds]))
+    for cmd in cleanup_cmds:
+        if cmd not in current_cmds_set:
+            target = project / OPENCODE_COMMAND_DIR / f"{cmd}.md"
+            if _is_same_target(target, active_command_targets[OPENCODE_COMMAND_DIR]):
                 managed.pop(str(target), None)
-                continue
-            _remove_managed_target(target, managed)
+            else:
+                _remove_managed_target(target, managed)
+        if cmd not in current_cmd_skills_set:
+            target = project / CLAUDE_COMMAND_DIR / f"{cmd}.md"
+            if _is_same_target(target, active_command_targets[CLAUDE_COMMAND_DIR]):
+                managed.pop(str(target), None)
+            else:
+                _remove_managed_target(target, managed)
 
     for cmd in previous["command_skills"]:
         if cmd in current_cmd_skills_set or cmd in current_names:
@@ -539,6 +662,8 @@ def sync_external_skills(project):
             managed.pop(str(target), None)
             continue
         _remove_managed_target(target, managed)
+
+    _cleanup_legacy_agy_manifest(project, previous["agy_entries"])
 
     _write_if_changed(env / "managed-links.json", json.dumps(managed, indent=2, ensure_ascii=False) + "\n")
     _write_if_changed(
@@ -556,19 +681,29 @@ def sync_external_skills(project):
     return skills
 
 
-def format_context(skills):
+def format_context(skills, client=None):
     """生成注入到 SessionStart additionalContext 的外部 skill 列表。"""
     if not skills:
         return ""
     has_cmd = any(skill.get("cmd") for skill in skills)
     if has_cmd:
-        header = (
-            "以下外部自定义 skill 已根据 `agent-workspace/skills/custom/package.json5` 自动装载"
-            "（并同步至 `.claude/skills/` 与 `.agents/skills/`，前缀命令已注册至 `.claude/commands/`、"
-            "`.opencode/commands/` 与 `.agents/skills/`）。"
-            "当用户输入以已注册的前缀命令 `/<cmd>` 开头时，必须先读取对应 `SKILL.md` 并严格按其中指令执行；"
-            "遇到其他相关任务时同样先读取对应 `SKILL.md`："
-        )
+        if client == "codex":
+            header = (
+                "以下外部自定义 skill 已根据 `agent-workspace/skills/custom/package.json5` 自动装载"
+                "（并同步至 `.agents/skills/`）。注意：Codex CLI（>= 0.117.0）已移除自定义 `/` 命令，`/` 仅保留内置命令，"
+                "用户需通过 `$<cmd>`（或 `/skills`）唤起外部 skill。"
+                "当用户输入以 `$<cmd>` 或 `/<cmd>` 开头时，必须将其视为等价唤起前缀（即使目标 `SKILL.md` 仅写明 `/<cmd>` 门禁），"
+                "先读取对应 `SKILL.md`，剥离 `$<cmd>` / `/<cmd>` 前缀后严格按其中指令执行；"
+                "遇到其他相关任务时同样先读取对应 `SKILL.md`："
+            )
+        else:
+            header = (
+                "以下外部自定义 skill 已根据 `agent-workspace/skills/custom/package.json5` 自动装载"
+                "（并同步至 `.claude/skills/` 与 `.agents/skills/`，前缀命令已注册至 `.claude/commands/`、"
+                "`.opencode/commands/` 与 `.agents/skills/`）。"
+                "当用户输入以已注册的前缀命令 `/<cmd>` 或 `$<cmd>` 开头时，均视为等价唤起前缀，必须先读取对应 `SKILL.md` 并严格按其中指令执行；"
+                "遇到其他相关任务时同样先读取对应 `SKILL.md`："
+            )
     else:
         header = (
             "以下外部自定义 skill 已根据 `agent-workspace/skills/custom/package.json5` 自动装载"
@@ -579,9 +714,32 @@ def format_context(skills):
         desc = skill["description"]
         suffix = f"：{desc}" if desc and desc != skill["name"] else ""
         cmd = skill.get("cmd")
-        cmd_prefix = f"`/{cmd}` → " if cmd else ""
+        if cmd:
+            cmd_prefix = f"`${cmd}`（等价于 `/{cmd}`）→ " if client == "codex" else f"`/{cmd}` → "
+        else:
+            cmd_prefix = ""
         lines.append(f"- {cmd_prefix}`{skill['name']}`（`{skill['skill_md']}`）{suffix}")
     return "\n".join(lines)
+
+
+def welcome_command_rows(project, client=None):
+    """返回欢迎语表格中展示的扩展命令三列行：(快捷命令, 用途, 示例)；读取异常时静默返回空列表。"""
+    try:
+        skills = resolve_external_skills(project)
+    except Exception:  # noqa: BLE001  欢迎语不因外部配置异常而中断
+        return []
+    prefix = "$" if client == "codex" else "/"
+    rows = []
+    for skill in skills:
+        cmd = skill.get("cmd")
+        if not cmd:
+            continue
+        purpose = skill.get("desc")
+        if not purpose:
+            summary = re.sub(r"\s+", " ", skill.get("description") or "").strip()
+            purpose = (summary[:24].rstrip() + "…") if len(summary) > 24 else (summary or f"外部 skill {skill['name']}")
+        rows.append([f"{prefix}{cmd}", purpose, f"{prefix}{cmd} <指令>"])
+    return rows
 
 
 def main(argv=None):

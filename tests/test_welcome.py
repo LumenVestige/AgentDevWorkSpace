@@ -263,6 +263,18 @@ class WelcomeRenderingTests(unittest.TestCase):
         self.assertEqual(renderer.render_welcome(text),
                          "Title\nHeading\n\nFirst paragraph.\n\nSecond paragraph.")
 
+    def test_extra_rows_appended_and_aligned_in_table(self):
+        text = (ROOT / "skills/sdd/welcome.md").read_text()
+        extra = [["/auto-dev", "外部自动开发", "/auto-dev <指令>"]]
+        for columns in (60, 80, 120):
+            output = renderer.render_welcome(text, "", color=False, columns=columns, extra_rows=extra)
+            self.assertIn("/auto-dev", output)
+            self.assertIn("外部自动开发", output)
+            self.assertIn("/auto-dev <指令>", output)
+            table = [line for line in output.splitlines() if line.startswith(("│", "┌", "├", "└"))]
+            self.assertEqual(len({renderer.display_width(line) for line in table}), 1)
+            self.assertLessEqual(max(renderer.display_width(line) for line in table), columns)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

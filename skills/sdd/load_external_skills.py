@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """独立 SessionStart hook：按 agent-workspace/skills/custom/package.json5 自动装载外部自定义 skill。"""
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -14,7 +15,7 @@ from _custom_skills import format_context, sync_external_skills
 def main():
     root = WS.parent
     skills = sync_external_skills(root)
-    context = format_context(skills)
+    context = format_context(skills, client=os.environ.get("AGENTDEV_CLIENT"))
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
