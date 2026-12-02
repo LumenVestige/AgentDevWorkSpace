@@ -130,7 +130,7 @@ class UpdateTask:
             "schema_version": 1, "task_id": task_id, "pid": os.getpid(),
             "client": os.environ.get("AGENTDEV_CLIENT", "cli"), "stage": "checking",
             "started_at": now, "updated_at": now, "finished_at": None, "expires_at": None,
-            "from_version": local, "to_version": target, "result": "running", "error": None,
+            "from_version": local, "to_version": target, "update_msg": None, "result": "running", "error": None,
             "project": str(project) if project else None,
             "log_path": str((self.home / "logs" / f"update-{task_id}.log").absolute()),
         }
@@ -154,16 +154,21 @@ class UpdateTask:
         with Path(self.value["log_path"]).open("a", encoding="utf-8") as stream:
             return run(args, stdout=stream, stderr=subprocess.STDOUT, **kwargs)
 
-    def finish(self, result, error=None):
+    def finish(self, result, error=None, update_msg=None):
         if self.value["result"] != "running":
             return
         now = time.time()
         error = error_text(error, self.value["stage"]) if error is not None else None
+        if update_msg is not None:
+            self.value["update_msg"] = update_msg.strip() or None
         self.value.update(result=result, failed_stage=self.value["stage"] if error else None,
                           stage="finished", error=str(error) if error else None,
                           updated_at=now, finished_at=now, expires_at=now + 10)
         atomic_json(self.path, self.value)
         text = f"{RESULTS[result]}：{self.value['from_version']} → {self.value['to_version'] or '未知'}"
+        msg = self.value.get("update_msg")
+        if result == "success" and isinstance(msg, str) and msg.strip():
+            text += f"（{msg.strip()}）"
         if error:
             text += f"；{error}"
         self.log(text)
@@ -178,6 +183,10 @@ def status_text(value):
     text = f"AgentDevWorkSpace · {RESULTS[value['result']]}"
     if value["result"] == "running":
         text += f" · {STAGES.get(value.get('stage'), value.get('stage', '未知阶段'))}"
+    elif value["result"] == "success" and value.get("from_version") and value.get("to_version"):
+        text += f" · {value['from_version']} → {value['to_version']}"
+        if isinstance(value.get("update_msg"), str) and value["update_msg"].strip():
+            text += f"（{value['update_msg'].strip()}）"
     if value.get("error"):
         text += f" · {value['error']}"
     return text

@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 
 from lib.repository import warn_installation, missing_repository
-from lib.installer import (global_home, installed, installation_lock, read_version, remote_version,
+from lib.installer import (global_home, installed, installation_lock, read_version, read_publish_msg, remote_version,
                            version, version_text, metadata, run, install, python_exe, repair_repository)
 from lib.update_status import UpdateTask, update_lock, show_status
 
@@ -67,6 +67,7 @@ def update(home, check_only=False, project=None, remote=None, notify="auto", for
         task.stage("refreshing")
         refresh(home, project, task.run)
         task.value["to_version"] = version_text(read_version(home / "app"))
+        task.value["update_msg"] = (read_publish_msg(home / "app") or None) if replace else None
         task.finish("success")
         print(f"已更新到 {task.value['to_version']}" if replace else "已是最新；Git 元数据已修复")
     except BaseException as error:

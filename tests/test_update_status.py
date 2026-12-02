@@ -98,6 +98,24 @@ class UpdateState(Sandbox):
                     self.assertIn('更新成功', notify.call_args.args[1])
                     self.assertEqual(status.read_status(self.home)['result'], 'success')
 
+    def test_success_notification_includes_version_and_update_msg(self):
+        with patch.dict(os.environ, {'AGENTDEV_NOTIFY': 'system'}), \
+                patch.object(status, 'desktop_notify', return_value=True) as notify, \
+                contextlib.redirect_stdout(io.StringIO()):
+            task = self.task()
+            task.finish('success', update_msg='外部skill装载')
+            notify.assert_called_once_with('AgentDevWorkSpace', '更新成功：0.3.0 → 0.4.0（外部skill装载）')
+            saved = status.read_status(self.home)
+            self.assertEqual(saved['update_msg'], '外部skill装载')
+            self.assertIn('0.3.0 → 0.4.0（外部skill装载）', status.status_text(saved))
+            self.assertIn('0.3.0 → 0.4.0（外部skill装载）', Path(saved['log_path']).read_text(encoding='utf-8'))
+
+            notify.reset_mock()
+            task_no_msg = self.task()
+            task_no_msg.finish('success')
+            notify.assert_called_once_with('AgentDevWorkSpace', '更新成功：0.3.0 → 0.4.0')
+            self.assertNotIn('（', notify.call_args.args[1])
+
     def test_failed_and_blocked_tasks_do_not_notify(self):
         with patch.dict(os.environ, {'AGENTDEV_NOTIFY': 'system'}), \
                 patch.object(status, 'desktop_notify') as notify:
@@ -382,3 +400,71 @@ class SharedUpdateIntegration(Sandbox):
         for directory, client in (('.claude', 'claude'), ('.codex', 'codex')):
             file = 'settings.local.json' if client == 'claude' else 'hooks.json'
             self.assertIn('--client ' + client, (project / directory / file).read_text())
+
+    def test_auto_update_notification_shows_version_and_publish_msg(self):
+        (self.source / 'publish/msg').write_text('新增外部skill\n', encoding='utf-8')
+        self.git('add', 'publish/msg', cwd=self.source)
+        self.git('commit', '-qm', '[feature] 新增外部skill', cwd=self.source)
+
+        project = self.make_project(git=False)
+        self.run_command([sys.executable, self.entry, 'init', project])
+        notifications = self.base / 'auto-notify.log'
+        fakebin = self.base / 'fake-notify-bin'
+        fakebin.mkdir()
+        for name in ('notify-send', 'osascript'):
+            script = fakebin / name
+            script.write_text(
+                '#!/bin/sh\nfor arg in "$@"; do printf "%s\\n" "$arg"; done >> "$AGENTDEV_TEST_NOTIFICATIONS"\n',
+                encoding='utf-8',
+            )
+            script.chmod(0o755)
+        self.env.update(
+            AGENTDEV_NOTIFY='system',
+            DISPLAY='fixture',
+            PATH=str(fakebin) + os.pathsep + self.env.get('PATH', ''),
+            SSH_CONNECTION='',
+            SSH_TTY='',
+            AGENTDEV_TEST_NOTIFICATIONS=str(notifications),
+        )
+        updater = project / 'agent-workspace/skills/common/notes/update.py'
+        self.run_command([sys.executable, updater, '--run', '--remote', '0.4.0'], cwd=project)
+
+        saved = status.read_status(self.home)
+        self.assertEqual(saved['result'], 'success')
+        self.assertEqual(saved['update_msg'], '新增外部skill')
+        notified = notifications.read_text(encoding='utf-8')
+        self.assertIn('AgentDevWorkSpace', notified)
+        self.assertIn('更新成功：0.3.0 → 0.4.0（新增外部skill）', notified)
+        query = self.run_command([sys.executable, self.entry, 'update', '--status'])
+        self.assertIn('0.3.0 → 0.4.0（新增外部skill）', query.stdout)
+
+    def test_auto_update_without_publish_msg_falls_back_gracefully(self):
+        project = self.make_project(git=False)
+        self.run_command([sys.executable, self.entry, 'init', project])
+        notifications = self.base / 'auto-notify-nomsg.log'
+        fakebin = self.base / 'fake-notify-nomsg-bin'
+        fakebin.mkdir()
+        for name in ('notify-send', 'osascript'):
+            script = fakebin / name
+            script.write_text(
+                '#!/bin/sh\nfor arg in "$@"; do printf "%s\\n" "$arg"; done >> "$AGENTDEV_TEST_NOTIFICATIONS"\n',
+                encoding='utf-8',
+            )
+            script.chmod(0o755)
+        self.env.update(
+            AGENTDEV_NOTIFY='system',
+            DISPLAY='fixture',
+            PATH=str(fakebin) + os.pathsep + self.env.get('PATH', ''),
+            SSH_CONNECTION='',
+            SSH_TTY='',
+            AGENTDEV_TEST_NOTIFICATIONS=str(notifications),
+        )
+        updater = project / 'agent-workspace/skills/common/notes/update.py'
+        self.run_command([sys.executable, updater, '--run', '--remote', '0.4.0'], cwd=project)
+
+        saved = status.read_status(self.home)
+        self.assertEqual(saved['result'], 'success')
+        self.assertIsNone(saved['update_msg'])
+        notified = notifications.read_text(encoding='utf-8')
+        self.assertIn('更新成功：0.3.0 → 0.4.0', notified)
+        self.assertNotIn('（）', notified)

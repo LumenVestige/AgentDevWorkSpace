@@ -56,7 +56,7 @@ setup 只安装程序并准备共享 Python venv / pip，不执行 `deps.sh`，�
 手动 `agentdev update` 与欢迎语/Stop hook 的后台更新使用同一个安装级任务：
 
 - 状态写在 `${AGENTDEV_HOME:-~/.agent-dev-workspace}/update-status.json`，不放进 `app/`；采用同目录临时文件、flush/fsync 和原子替换，读取方不会看到半份 JSON。
-- `schema_version=1`；记录 `task_id`、`pid`、`client`、`stage`、`started_at/updated_at/finished_at/expires_at`（Unix 秒）、`from_version/to_version`、`result`、`error/failed_stage`、`project` 与 `log_path`。结果为 `running/success/failed/blocked`。
+- `schema_version=1`；记录 `task_id`、`pid`、`client`、`stage`、`started_at/updated_at/finished_at/expires_at`（Unix 秒）、`from_version/to_version`、`update_msg`（来自新版 `publish/msg`，10 字以内）、`result`、`error/failed_stage`、`project` 与 `log_path`。结果为 `running/success/failed/blocked`。
 - 真实阶段包括安装目录检查、下载源码、安装依赖、运行环境验证、准备/切换安装、刷新工作区。CLI 输出阶段；Git/pip/init 的子进程输出保存在独立任务日志中。
 - 多项目同时触发会等待安装级锁；首个任务升级后，其他项目重新读取版本，仅刷新各自工作区，不重复下载、不生成另一组成功通知，也不覆盖刚完成的状态。
 - `--check` 不创建任务；无新版、无需补齐 `.git` 且无需强制覆盖时也不创建任务，不覆盖之前的状态。同版本补齐 `.git` 或强制覆盖复用相同的进度、日志及通知机制。自动更新风险阻止、版本获取失败、下载/安装/刷新失败有终态；安装回滚保留。
@@ -73,7 +73,7 @@ agentdev update --notify none     # 本次不发系统通知
 
 ### 4.1 Claude Code / Codex / agy：系统通知
 
-三个客户端均无需外置更新插件或客户端补丁。实际更新成功完成后只发送一条系统通知；开始和中间阶段不通知，失败、暂停、无需更新及只读检查也不通知。阶段细节和失败原因可在 CLI 状态查询及任务日志查看。
+三个客户端均无需外置更新插件或客户端补丁。实际更新成功完成后只发送一条系统通知，内容同时包含版本变更与 `publish/msg` 更新说明（例如 `更新成功：0.3.0 → 0.4.0（新增外部技能）`；无 `publish/msg` 时仅显示版本变更）；开始和中间阶段不通知，失败、暂停、无需更新及只读检查也不通知。阶段细节和失败原因可在 CLI 状态查询及任务日志查看。
 
 - macOS：已有的 `osascript`，固定 AppleScript + 参数传入，不拼接脚本。
 - Linux：已有的 `notify-send`，请求 10000ms 超时；缺少通知工具/桌面环境、SSH 会话、通知服务不可用或发送超时均不影响更新，不自动安装依赖。
@@ -96,7 +96,7 @@ AgentDevWorkSpace · 更新成功：0.3.0 → 0.4.0
 `agentdev init` 先显式执行安装源码中的 `scripts/lib/deps.sh`，将固定版本依赖安装到全局共享 `venv/`（使用安装级 pip 缓存），完整验证后才在当前目录创建 `agent-workspace/`，不要求工具位于项目内部。支持 Git 仓库根目录和非 Git 目录；在已有 Git 仓库的子目录执行时会提示切换到仓库根目录，避免创建嵌套工作区。Git 项目未配置 personal 时须设置 `git user.name`；非 Git 项目默认使用电脑用户名，不依赖 Git 用户配置。
 
 - 依赖安装失败或超时返回非零，不继续创建或刷新工作区；`check` 和 `fix` 不触发依赖安装。`update` 保留原有依赖安装与环境验证，刷新工作区时也遵循 init 流程。
-- `skills/common/` 每次从全局模板整体刷新；`skills/custom/` 保留，同名时优先。
+- `skills/common/` 每次从全局模板整体刷新；`skills/custom/` 保留，同名时优先；`skills/custom/package.json5` 默认初始化为空 JSON5 数组，用于填写外部自定义 skill 目录路径（每项须为包含 `SKILL.md` 的目录，支持绝对路径、`~/` 和相对项目根目录路径），已有时不覆盖。启动 Agent 时由独立 `SessionStart` hook 自动校验并装载至 `.claude/skills/` 与 `.agents/skills/`（同时注入上下文），允许覆盖 `common/<name>`，移除后自动清理或恢复；数组内重名、与本地 `custom/<name>` 重名、存在未受管目标冲突或加载失败时明确报错。
 - 按统一命名规则在 `agent-workspace/workers/<personal>/` 创建个人目录、`specs/constraints.md` 和 `notes/`，保留已有内容；不再自动迁移旧版平铺 Note，迁移须显式运行 `agentdev fix`。
 - `config/config.json5` 不存在时从模板复制；`.agent/env/python-path` 和 `agentskill-path` 记录共享解释器及全局程序位置。
 - 保留项目原有 `AGENTS.md` 内容，标记块只引用 `agent-workspace/AGENTS.md`，通用规则同步到该独立文件，不再追加规则全文；再次初始化会替换旧的受管明文块，并迁移未被用户修改的受管入口。用户自建符号链接和已修改的受管副本保持不变。`CLAUDE.md` 和 `GEMINI.md` 均链接到项目根目录的 `AGENTS.md`，另链接 `.claude/skills/` 和 agy 官方 `.agents/skills/`；链接不可用时复制，并保留复制后被用户修改的文件。
@@ -106,7 +106,7 @@ AgentDevWorkSpace · 更新成功：0.3.0 → 0.4.0
 - Git 项目安装提交标签校验 hook（已有其他 hook 时保留）；非 Git 项目跳过。SDD 快捷脚本直接使用本机 POSIX shell。
 - `.gitignore` 忽略工作区配置、`.agent/` 和个人约束；工具生成的客户端配置和链接不纳入 Git。
 
-`agentdev check` 不修复或写入文件；它检查当前目录是否存在有效工作区、安装路径和解释器是否可用、Python 3.9+/venv/pip/依赖版本、Note 配置格式以及必要 hook。环境缺项时列出问题并返回非零；发现历史 personal/Note 待迁移时仅显示一条汇总提醒，提示运行 `agentdev fix` 并返回非零，不逐条显示迁移路径，欢迎语中的检查同样适用。检测不会修改文件，暂不包含归档检测。`agentdev init` 已自动执行该检查，日常初始化无需再手动 check。更新后自动刷新当前工作区；其他项目可重新执行 `agentdev init` 同步模板。
+`agentdev check` 不修复或写入文件；它检查当前目录是否存在有效工作区、安装路径和解释器是否可用、Python 3.9+/venv/pip/依赖版本、Note 配置格式、`skills/custom/package.json5` 及外部 skill 有效性，以及必要 hook。环境缺项时列出问题并返回非零；发现历史 personal/Note 待迁移时仅显示一条汇总提醒，提示运行 `agentdev fix` 并返回非零，不逐条显示迁移路径，欢迎语中的检查同样适用。检测不会修改文件，暂不包含归档检测。`agentdev init` 已自动执行该检查，日常初始化无需再手动 check。更新后自动刷新当前工作区；其他项目可重新执行 `agentdev init` 同步模板。
 
 在 AgentDevWorkSpace 自身的源码根目录中，`update` 刷新工作区时不会创建、追加或替换 `AGENTS.md` 和 `.gitignore`；skills、环境指针及 hook 仍正常同步，手动 `init` 也遵循相同保护。源码目录通过 Git remote URL 识别（任意 remote 指向主仓库即可，兼容 HTTPS、SSH/SCP 与 git 协议、可选 `.git` 后缀），不依赖目录名或源码文件布局，并排除带 `.agentdev-app` 标记的受管理安装；普通项目保持原有行为。此前已写入这两个文件的内容不会自动清理。
 
@@ -219,14 +219,14 @@ Codex、Claude、Antigravity（agy）和 OpenCode 仅通过官方提供的 hook 
 版本固定为 `大版本.小版本.补丁版本`（MAJOR.MINOR.PATCH），例如 `0.3.0`，按三个整数比较：`0.9.10 > 0.9.2`、`0.10.0 > 0.9.99`。不使用浮点数；不接受负数、前导零、额外段数、预发布标识或 v 前缀。迁移期间兼容读取旧的 `0.3` / `7`，分别显示为 `0.3.0` / `7.0.0`；新发布参数必须严格三段。
 
 ```sh
-# 未指定版本：补丁号 +1，例如 0.3.0 → 0.3.1
+# 未指定版本：补丁号 +1，例如 0.3.0 → 0.3.1；自动从提交信息提取 10 字以内写入 publish/msg
 sh publish/publish.sh "[update] <改动说明>"
-# 指定小版本或大版本
+# 指定小版本或大版本，可选 --msg 显式指定 10 字以内更新说明
 sh publish/publish.sh "[update] 发布版本 0.4.0" 0.4.0
-sh publish/publish.sh "[update] 发布版本 1.0.0" 1.0.0
+sh publish/publish.sh "[feature] 新增外部技能装载功能" --msg "外部skill装载"
 ```
 
-发布只修改本仓库的 `publish/version`，按标签规则提交全部未忽略的改动，再推送本仓库当前分支。提交失败恢复版本文件；推送失败保留已完成的提交并明确返回错误。没有第二仓库的 clone、pull、版本对齐、提交或 push。
+发布只修改本仓库的 `publish/version` 与 `publish/msg`（字数限制 10 字以内；未传 `--msg` 时自动去除提交信息首行标签并截断至 10 字以内），按标签规则提交全部未忽略的改动，再推送本仓库当前分支。提交失败恢复版本与 msg 文件；推送失败保留已完成的提交并明确返回错误。没有第二仓库的 clone、pull、版本对齐、提交或 push。
 
 旧配置中的废弃版本地址在读取时映射为主仓库版本文件，`init` 会在保留其他设置和注释的同时替换实际配置值。`check` 保持只读。旧整数/小数版安装应先同步新源码并重新运行 setup 和 init，使所有入口使用三段版本；已有 personal 目录通过 `agentdev fix` 显式迁移到 workers/。
 
@@ -254,13 +254,15 @@ scripts/lib/opencode.js    OpenCode V2 项目插件模板
 scripts/lib/agy_hook.py    agy 官方 hook 请求和响应适配
 scripts/lib/deps.sh        共享依赖清单与手动依赖安装辅助入口
 scripts/lib/               bootstrap、旧 Note 迁移、shell 路径辅助
-publish/publish.sh         发布：默认补丁 +1，支持指定三段版本，只提交并推送主仓库
+publish/publish.sh         发布：默认补丁 +1，支持指定三段版本，自动填充 publish/msg（10 字以内），只提交并推送主仓库
 publish/version            唯一版本文件（MAJOR.MINOR.PATCH）
+publish/msg                简短更新说明（单行、10 字以内），自动更新完成后随版本号展示在通知栏
 skills/git-commit/SKILL.md      git-commit skill：提交信息规则
 skills/git-commit/commit-msg    提交标签校验（commit-msg hook）
 skills/sdd/SKILL.md             sdd skill：SDD 流程、需求目录与编号规则
 skills/sdd/constraints.md       通用开发约束规范
 skills/sdd/load_constraints.py  独立 SessionStart hook，加载当前用户 specs/**/*.md 和 custom 优先通用约束
+skills/sdd/load_external_skills.py  独立 SessionStart hook，按 skills/custom/package.json5 自动装载外部自定义 skill，失败报错
 skills/sdd/personal-constraints.md  个人约束模板（复制到 workers/<个人目录>/specs/constraints.md）
 skills/sdd/new.sh               创建 workers/<个人目录>/<feature|bugfix|change|research>/NNN-<slug>/ 并复制该类型的模板
 skills/sdd/new_feature.sh, new_bugfix.sh, new_change.sh, new_research.sh  快捷命令「创建feature/bugfix/change/research:<名称>」对应的入口
@@ -276,6 +278,7 @@ skills/notes/verify.py          Claude Code / Codex 的 Stop hook：判断是否
 skills/notes/update.py          自动更新触发器，委托独立 update 核心更新全局程序及当前工作区
 skills/notes/config.json5       工作区默认配置模板（复制为 config/config.json5，含 personal 与 Note 设置）
 skills/_workspace_config.py     统一配置读取、personal/peronsal 和旧版本地址迁移
+skills/_custom_skills.py        外部自定义 skill（skills/custom/package.json5）解析、校验与受管装载
 skills/_version.py              三段版本解析、比较、主仓库文件查询与旧格式读取
 skills/notes/common.py          notes 脚本共用：根目录定位、个人目录、Note 类型与目录、配置读取、未记录提交与工作区改动扫描
 ```

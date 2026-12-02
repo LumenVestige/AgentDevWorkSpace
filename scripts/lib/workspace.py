@@ -1,5 +1,6 @@
 """Unix工作区初始化与只读检查；不在项目内安装依赖。"""
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,10 @@ REPOSITORY = "https://github.com/LumenVestige/AgentDevWorkSpace.git"
 
 MARK_BEGIN = "<!-- agentskill:begin 以下内容由 AgentDevWorkSpace 的 init.sh 追加，重新执行时会被替换，请勿修改 -->"
 MARK_END = "<!-- agentskill:end -->"
-SCRIPTS = {"Stop": ("notes/verify.py", "sdd/check_layout.py"), "SessionStart": ("sdd/welcome.py", "sdd/load_constraints.py")}
+SCRIPTS = {
+    "Stop": ("notes/verify.py", "sdd/check_layout.py"),
+    "SessionStart": ("sdd/welcome.py", "sdd/load_constraints.py", "sdd/load_external_skills.py"),
+}
 HOOK_PATHS = (".claude/settings.local.json", ".codex/hooks.json", ".agents/hooks.json")
 AGY_GROUP = "agentdev-workspace"
 OPENCODE_PLUGIN = Path('.opencode/plugins/agentdev-workspace.js')
@@ -54,6 +58,36 @@ def project_settings(project, py=None, source=None, migrate=False):
     if result.returncode:
         raise ValueError(result.stderr.strip() or "config.json5 配置格式错误")
     return json.loads(result.stdout)
+
+
+def _custom_skills_module(source=None):
+    source = source or Path(__file__).resolve().parents[2]
+    module_path = source / "skills/_custom_skills.py"
+    spec = importlib.util.spec_from_file_location("_agentdev_custom_skills", module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def external_skills(project, py=None, source=None, sync=False):
+    env = project / "agent-workspace/.agent/env"
+    if py is None:
+        pointer = env / "python-path"
+        legacy = env / "venv" / "bin/python"
+        py = Path(pointer.read_text(encoding="utf-8").strip()) if pointer.is_file() else legacy if legacy.is_file() else Path(sys.executable)
+    source = source or Path(__file__).resolve().parents[2]
+    try:
+        import json5  # noqa: F401
+    except ImportError:
+        result = subprocess.run(
+            [str(py), "-B", str(source / "skills/_custom_skills.py"), *(["--sync"] if sync else ["--check"]), str(project)],
+            capture_output=True, text=True, timeout=20,
+        )
+        if result.returncode:
+            raise ValueError(result.stderr.strip() or "外部 skill 配置或装载失败")
+        return json.loads(result.stdout)
+    module = _custom_skills_module(source)
+    return module.sync_external_skills(project) if sync else module.check_external_skills(project)
 
 
 def runtime_errors(py, source, check_dependencies=True):
@@ -337,10 +371,15 @@ def initialize(source, home, project):
     configs = {project / relative: (load_agy_hooks if relative.startswith('.agents/') else load_json)(project / relative)
                for relative in HOOK_PATHS}
     ws = project / "agent-workspace"
+    package_file = ws / "skills/custom/package.json5"
+    if package_file.exists() or package_file.is_symlink():
+        external_skills(project, py, source, sync=False)
     env = ws / ".agent/env"
     for path in (env, ws / ".agent/tmp", ws / ".agent/profiles", ws / ".agent/evals", ws / "skills/custom", ws / "config", ws / "workers" / user / "specs", ws / "workers" / user / "notes"):
         path.mkdir(parents=True, exist_ok=True)
     common = refresh_common(source, ws)
+    if not package_file.exists() and not package_file.is_symlink():
+        package_file.write_text(_custom_skills_module(source).DEFAULT_PACKAGE_JSON5, encoding="utf-8")
     if not any((ws / "skills/custom").iterdir()):
         (ws / "skills/custom/.gitkeep").touch()
     sdd = ws / "skills/custom/sdd" if (ws / "skills/custom/sdd").is_dir() else common / "sdd"
@@ -370,7 +409,15 @@ def initialize(source, home, project):
         sync_agent_rules(project, source, managed)
     for name in ("CLAUDE.md", "GEMINI.md"):
         link_or_copy(project / name, agents, managed)
-    for name in sorted({path.name for directory in (common, ws / "skills/custom") for path in directory.iterdir() if path.is_dir()}):
+    ext_names = {skill["name"] for skill in external_skills(project, py, source, sync=False)}
+    for name in sorted({
+        path.name
+        for directory in (common, ws / "skills/custom")
+        for path in directory.iterdir()
+        if path.is_dir() and not path.name.startswith(".") and path.name != "__pycache__"
+    }):
+        if name in ext_names:
+            continue
         target = ws / "skills/custom" / name
         if not target.is_dir():
             target = common / name
@@ -378,6 +425,7 @@ def initialize(source, home, project):
             link_or_copy(project / directory / name, target, managed)
     register_opencode(project, source, managed)
     write_if_changed(env / "managed-links.json", json.dumps(managed, indent=2, ensure_ascii=False) + "\n")
+    external_skills(project, py, source, sync=True)
     if not source_repository:
         append_lines(project / ".gitignore", ["/agent-workspace/config/", "/agent-workspace/.agent/", "/agent-workspace/.agent/tmp/", "/agent-workspace/workers/*/specs/", "/agent-workspace/*/specs/"])
     if git_root:
@@ -410,17 +458,28 @@ def check_workspace(project):
         for script in scripts:
             if not any((ws / "skills" / kind / script).is_file() for kind in ("custom", "common")):
                 errors.append(f"工作区缺少 skill 脚本：{script}")
-    for relative in ("skills/common", "skills/common/_version.py", "skills/common/_workspace_config.py", "skills/custom", ".agent/env"):
+    for relative in (
+        "skills/common",
+        "skills/common/_version.py",
+        "skills/common/_workspace_config.py",
+        "skills/common/_custom_skills.py",
+        "skills/custom",
+        ".agent/env",
+    ):
         if not (ws / relative).exists():
             errors.append(f"工作区缺少：agent-workspace/{relative}")
+    package_file = ws / "skills/custom/package.json5"
+    if not package_file.exists() and not package_file.is_symlink():
+        errors.append("工作区缺少：agent-workspace/skills/custom/package.json5")
     pointer = ws / ".agent/env/agentskill-path"
     interpreter = ws / ".agent/env/python-path"
     if pointer.is_file():
         source = Path(pointer.read_text(encoding="utf-8").strip())
         py = Path(interpreter.read_text(encoding="utf-8").strip()) if interpreter.is_file() else ws / ".agent/env/venv" / "bin/python"
         if (source / "scripts/lib/deps.sh").is_file():
-            errors.extend(runtime_errors(py, source))
-            if not errors:
+            runtime_errs = runtime_errors(py, source)
+            errors.extend(runtime_errs)
+            if not runtime_errs:
                 if not any((ws / "config" / name).is_file() for name in ("config.json5", "notes.json5")):
                     errors.append("缺少工作区配置 config.json5")
                 else:
@@ -428,6 +487,11 @@ def check_workspace(project):
                         user = project_settings(project, py, source)["personal"]
                     except ValueError as error:
                         errors.append(f"config.json5 配置格式错误：{error}")
+                if package_file.exists() or package_file.is_symlink():
+                    try:
+                        external_skills(project, py, source, sync=False)
+                    except ValueError as error:
+                        errors.append(f"外部 skill 配置错误：{error}")
         else:
             errors.append("AgentDevWorkSpace 安装路径不存在，请重新 agentdev init")
     else:

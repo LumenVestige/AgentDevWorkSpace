@@ -52,7 +52,7 @@ def snapshot(root):
             and ".git" not in path.relative_to(root).parts}
 
 
-def copy_source(target, version="0.3.0"):
+def copy_source(target, version="0.3.0", msg=None):
     """Pin fixture versions so a future release never changes test expectations."""
     target.mkdir()
     for name in ("scripts", "skills"):
@@ -62,6 +62,8 @@ def copy_source(target, version="0.3.0"):
     (target / "publish").mkdir()
     shutil.copy2(ROOT / "publish/publish.sh", target / "publish/publish.sh")
     (target / "publish/version").write_text(version + "\n", encoding="utf-8")
+    if msg is not None:
+        (target / "publish/msg").write_text(msg + "\n", encoding="utf-8")
     return target
 
 

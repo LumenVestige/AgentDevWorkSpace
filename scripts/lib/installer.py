@@ -17,7 +17,7 @@ from .repository import stage_repository, missing_repository, git
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "skills"))
-from _version import parse_version, format_version, read_version_file, fetch_remote_version
+from _version import parse_version, format_version, read_version_file, read_publish_msg_file, fetch_remote_version
 
 
 def global_home():
@@ -42,6 +42,10 @@ def version_text(value):
 
 def read_version(source):
     return read_version_file(source / "publish/version")
+
+
+def read_publish_msg(source):
+    return read_publish_msg_file(Path(source) / "publish/msg")
 
 
 def remote_version():
@@ -220,6 +224,8 @@ def install(source, home, no_path=False, repo=None, progress=None, install_depen
                 shutil.copytree(source / "plugins", staged / "plugins")
             (staged / "publish").mkdir()
             (staged / "publish/version").write_text(version_text(read_version(source)) + "\n", encoding="utf-8")
+            if (source / "publish/msg").is_file():
+                shutil.copy2(source / "publish/msg", staged / "publish/msg")
             for name in ("AGENTS.md", "README.md", "agentdev", "adev", "setup.sh"):
                 shutil.copy2(source / name, staged / name)
         (staged / ".agentdev-app").touch()

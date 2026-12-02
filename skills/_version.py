@@ -12,6 +12,8 @@ RAW_URL = "https://raw.githubusercontent.com/LumenVestige/AgentDevWorkSpace/mast
 API_URL = "https://api.github.com/repos/LumenVestige/AgentDevWorkSpace/contents/publish/version?ref=master"
 DEFAULT_URL = API_URL
 PART = r"(?:0|[1-9][0-9]*)"
+MSG_MAX_LENGTH = 10
+COMMIT_TAG_RE = re.compile(r"^\[(?:fix|feature|research|del|update)\]\s*")
 
 
 def parse_version(text, allow_legacy=False):
@@ -39,6 +41,48 @@ def read_version_file(file):
 
 def next_patch(value):
     return value[0], value[1], value[2] + 1
+
+
+def validate_publish_msg(text, max_length=MSG_MAX_LENGTH):
+    """校验 publish/msg：非空、单行且不超过 max_length 字。"""
+    if not isinstance(text, str):
+        raise ValueError("更新 msg 必须是字符串")
+    stripped = text.strip()
+    if not stripped:
+        raise ValueError("更新 msg 不能为空")
+    if "\n" in stripped or "\r" in stripped:
+        raise ValueError("更新 msg 必须是单行文本")
+    cleaned = re.sub(r"\s+", " ", stripped)
+    if len(cleaned) > max_length:
+        raise ValueError(f"更新 msg 字数不能超过 {max_length} 字（当前 {len(cleaned)} 字）")
+    return cleaned
+
+
+def extract_publish_msg(commit_message, max_length=MSG_MAX_LENGTH):
+    """从提交信息首行提取 publish/msg：去提交标签并自动截断至 max_length 字以内。"""
+    if not isinstance(commit_message, str):
+        raise ValueError("提交信息必须是字符串")
+    first_line = next((line.strip() for line in commit_message.splitlines() if line.strip()), "")
+    body = COMMIT_TAG_RE.sub("", first_line, count=1)
+    cleaned = re.sub(r"\s+", " ", body).strip()
+    short = cleaned[:max_length].strip()
+    if not short:
+        raise ValueError("无法从提交信息提取有效的更新 msg")
+    return short
+
+
+def read_publish_msg_file(file, max_length=MSG_MAX_LENGTH):
+    """容错读取 publish/msg，缺失或为空返回空字符串，超长时按 max_length 截断兜底。"""
+    path = Path(file)
+    if not path.is_file():
+        return ""
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    first_line = next((line.strip() for line in raw.splitlines() if line.strip()), "")
+    cleaned = re.sub(r"\s+", " ", first_line).strip()
+    return cleaned[:max_length].strip()
 
 
 def normalize_url(url):

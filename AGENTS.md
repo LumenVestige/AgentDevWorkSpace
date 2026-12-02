@@ -14,7 +14,7 @@
 
 - `skills/`：Agent 加载的 skill，随项目提交；
   - `common/`：从 AgentDevWorkSpace 的 `skills/`（通用 skill 模板包）复制，每次执行 setup 都整体覆盖，不要在这里修改；
-  - `custom/`：项目自己的 skill，setup 从不改动；与 `common/` 同名时优先加载 `custom/` 中的，定制通用 skill 时先把它从 `common/` 复制过来再改；
+  - `custom/`：项目自己的 skill，setup 从不改动；与 `common/` 同名时优先加载 `custom/` 中的，定制通用 skill 时先把它从 `common/` 复制过来再改；默认包含 `package.json5`（JSON5 数组，填写外部自定义 skill 目录路径，支持绝对路径、`~/` 与相对项目根目录路径，每项目录须包含 `SKILL.md`；启动 Agent 时由 `SessionStart` hook 自动装载并同步至 `.claude/skills/` 与 `.agents/skills/`，允许覆盖 `common/`，与数组内或本地 `custom/<name>` 重名、路径无效或加载失败时报错）；
 - `workers/<个人目录>/`：每人一个；旧版顶层个人目录通过 `agentdev fix` 显式迁移，修改 personal 名称不自动重命名已有目录；目录名由 `config.json5` 的 `personal` 指定（兼容 `peronsal`）；未指定时 Git 根目录取 `git config user.name`，非 Git 目录取电脑用户名，再转小写并将空格、标点换成 `-`，除 `specs/` 外随项目提交；
   - `specs/`：个人的自定义约束 `constraints.md`，补充通用开发约束（见 `sdd` skill）；setup 时写入 `.gitignore`，不提交；
   - `feature/`、`bugfix/`、`change/`、`research/`：每个新功能、bug 修复、变更、调研一个目录 `NNN-<slug>/`，四种类型同级且独立编号（编号包含 archived/NN/ 中的历史需求，不复用）；根目录只放 `spec.md`、`plan.md`、`tasks.md` 和可选的 `summary.md`，其他文件按主题归类到 `NN-<主题>/` 子目录（见 `sdd` skill「需求目录内的文件」，Stop hook 会检查）；

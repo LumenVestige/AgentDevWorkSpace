@@ -73,26 +73,34 @@ export default Plugin.define({
     let pendingStop = Promise.resolve()
     const append = (event, text) => { if (text) event.system.push({ type: "text", text }) }
     const constraints = () => startContext("sdd/load_constraints.py", signal)
+    const externalSkills = () => startContext("sdd/load_external_skills.py", signal)
 
     await ctx.session.hook("context", async (event) => {
       let state = sessions.get(event.sessionID)
       if (!state) {
         const session = await ctx.session.get({ sessionID: event.sessionID })
         if (session.parentID) {
-          append(event, await constraints())
+          const [rules, ext] = await Promise.all([constraints(), externalSkills()])
+          append(event, rules)
+          append(event, ext)
           return
         }
         state = { welcome: startContext("sdd/welcome.py", signal) }
         sessions.set(event.sessionID, state)
       }
-      const [rules, welcome, stop] = await Promise.all([constraints(), state.welcome, state.stop])
+      const [rules, ext, welcome, stop] = await Promise.all([constraints(), externalSkills(), state.welcome, state.stop])
       state.welcome = state.stop = undefined
       state.active = true
       append(event, rules)
+      append(event, ext)
       append(event, welcome)
       append(event, stop)
     })
-    await ctx.session.hook("compaction", async (event) => append(event, await constraints()))
+    await ctx.session.hook("compaction", async (event) => {
+      const [rules, ext] = await Promise.all([constraints(), externalSkills()])
+      append(event, rules)
+      append(event, ext)
+    })
 
     void (async () => {
       for await (const event of ctx.event.subscribe({ signal, types: ["session.idle", "session.deleted", "session.moved"] })) {

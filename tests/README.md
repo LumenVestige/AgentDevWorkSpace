@@ -36,8 +36,9 @@ AGENTDEV_TEST_WHEELS="$PWD/tests/workspace/wheels" \
 | 测试文件 | 方法数 | 验证的行为 |
 | --- | ---: | --- |
 | `test_agy.py` | 10 | agy 命名/flat hook、幂等及禁用分组、custom 优先、公开字段传递完整欢迎语/check 与约束上下文、Stop 续跑/空闲/防循环、缺失脚本提示与只读 check；不调用模型，不验证 TUI 显示 |
+| `test_external_skills.py` | 15 | `skills/custom/package.json5` 默认生成与保留、绝对/`~/`/相对项目根目录/符号链接别名/含空格与中文路径解析、覆盖 `common` 与移除后清理/恢复、无符号链接复制回退、语法/类型/缺失 `SKILL.md`/重名/未受管冲突报错与原子保护、Claude/Codex/agy 端到端注册与执行、只读 `check` |
 | `test_agentdev.py` | 5 | adev 别名、参数与退出码转发、shell 激活（不再重载 setup 环境）、重装后入口 |
-| `test_update_status.py` | 23 | 原子 JSON/完整字段/失败清理、三个客户端统一通知路由、成功完成仅通知一次、失败/暂停/开始静默、开关覆盖、macOS 参数/Linux 超时/无桌面与 SSH 降级、真实 Git 升级、并发两项目仅一次完成通知且各自刷新、自动 hook 共用状态、只读查询/到期退出、失败及风险终态 |
+| `test_update_status.py` | 26 | 原子 JSON/完整字段/失败清理、三个客户端统一通知路由、成功完成通知栏显示版本与 `publish/msg`（及无 msg 兼容回退）、失败/暂停/开始静默、开关覆盖、macOS 参数/Linux 超时/无桌面与 SSH 降级、真实 Git 升级、并发两项目仅一次完成通知且各自刷新、自动 hook 共用状态、只读查询/到期退出、失败及风险终态 |
 | `test_repository.py` | 31 | 真实 master 独立安装、完整树与 dirty 源保留、忽略私有文件、暂存/未暂存/删除/未跟踪、HEAD/分支、Git 异常/超时、旧快照迁移、worktree/symlink、CLI 与欢迎语风险、阻止覆盖及只读性；同版本补齐 .git、原 commit 恢复、异常保留阻断、错误基准拒绝、下载/元数据失败回滚、现有 Git 不替换、恢复后继续升级 |
 | `test_layout.py` | 7 | 移除 setup 及别名、帮助命令列表、command/lib 分层、旧 Python 入口转发 |
 | `test_version.py` | 10 | 每个接口独立 5 秒超时、API 限流与 HTTP/网络错误回退、响应内容校验 |
@@ -50,7 +51,7 @@ AGENTDEV_TEST_WHEELS="$PWD/tests/workspace/wheels" \
 | `test_notes.py` | 14 | 提交扫描与 Note 记录闭环、其他人的记录、Note 自身提交排除、路径过滤、基线恢复、关闭开关、大改动文件/行阈值和撤销后重新增长、二进制忽略、无损合并与再次合并、文件碰撞保护、新旧 workers/个人目录的 Note 扫描、旧 Note 迁移 |
 | `test_skills.py` | 18 | workers 层级及新旧目录编号连续性、四类 SDD 独立编号/模板、重名拒绝、编号空洞、custom 优先、目录布局/Stop hook 防循环/非 Git/旧提交；hook 调用与路径拒绝；知识检索字面匹配/多关键词/分类文档/Note/约束/Git 历史；提交标签及自动生成信息 |
 | `test_update.py` | 16 | 实际欢迎语的新版/相同/旧版/错误版本源；旧格式归一化；后台更新间隔、时钟回拨、关闭开关、锁竞争与失效锁、单次查询、失败日志、ready 重试与清理 |
-| `test_version_publish.py` | 27 | 三段整数比较、补丁递增、旧格式读取、非法版本拒绝、旧 URL 映射、API/raw 回退、Base64、超时和 token 作用域；真实本地 bare 仓库发布、缺版本文件、显式版本、待提交文件、多行信息，以及暂存/提交/推送失败后的状态 |
+| `test_version_publish.py` | 31 | 三段整数比较、补丁递增、旧格式读取、非法版本拒绝、旧 URL 映射、API/raw 回退、Base64、超时和 token 作用域；`publish/msg` 提取/10 字校验/容错读取、发布自动填充与 `--msg` 显式校验；真实本地 bare 仓库发布、缺版本文件、显式版本、待提交文件、多行信息，以及暂存/提交/推送失败后的版本与 msg 回滚状态 |
 | `test_welcome.py` | 23 | 彩色/纯文本表格、40/60/80/120 列与 Unicode 对齐、旧自定义文案、实际伪终端启动、NO_COLOR/TERM、参数转发、非交互绕过、hook JSON、欢迎语 check 检测及迁移提示、custom 优先、缺解释器/渲染器/更新器的降级 |
 
 ## 隔离与维护
