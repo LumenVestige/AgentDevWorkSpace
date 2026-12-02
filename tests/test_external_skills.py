@@ -94,6 +94,10 @@ class ExternalCustomSkills(Sandbox):
         default_text = package.read_text(encoding="utf-8")
         self.assertEqual(json5.loads(default_text), [])
         self.assertNotIn("auto-dev", default_text)
+        comments = "\n".join(line for line in default_text.splitlines() if line.startswith("//"))
+        for detail in ('"cmd"', '"dir"', '"desc"', "SKILL.md", "绝对路径", "~/", "相对项目根目录", "skills/common/<name>"):
+            with self.subTest(detail=detail):
+                self.assertIn(detail, comments)
 
         ext = self.make_external_skill(self.base / "ext", "my-lint", "---\nname: my-lint\ndescription: 代码风格检查\n---\n# Lint\n")
         custom_text = f"// keep my comment\n[\n  {json.dumps(str(ext))},\n]\n"
