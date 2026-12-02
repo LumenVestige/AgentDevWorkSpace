@@ -104,7 +104,7 @@ AgentDevWorkSpace · 更新成功：0.3.0 → 0.4.0
 - agy 使用 `.agents/hooks.json` 命名分组，`check` 按该格式校验。重复 `init` 会补齐缺失 hook，保留用户 handler 和分组开关；非法配置在刷新工作区前报错。已有项目重新运行 `agentdev init [目录]` 即可适配。
 - OpenCode V2 使用 `.opencode/plugins/agentdev-workspace.js`，不改 `opencode.json(c)`；`check` 只检查插件文件是否存在且未被修改，不检查客户端是否启用该插件。
 - Git 项目安装提交标签校验 hook（已有其他 hook 时保留）；非 Git 项目跳过。SDD 快捷脚本直接使用本机 POSIX shell。
-- `.gitignore` 忽略工作区配置、`.agent/` 和个人约束；工具生成的客户端配置和链接不纳入 Git。
+- 初始化时将工作区配置、`.agent/`、个人约束、`agent-workspace/skills/` 和 `agent-workspace/AGENTS.md` 加入项目的 `.gitignore`，保留已有条目。工具生成的客户端配置和链接也会被忽略。
 
 `agentdev check` 不修复或写入文件；它检查当前目录是否存在有效工作区、安装路径和解释器是否可用、Python 3.9+/venv/pip/依赖版本、Note 配置格式、`skills/custom/package.json5` 及外部 skill 有效性，以及必要 hook。环境缺项时列出问题并返回非零；发现历史 personal/Note 待迁移时仅显示一条汇总提醒，提示运行 `agentdev fix` 并返回非零，不逐条显示迁移路径，欢迎语中的检查同样适用。检测不会修改文件，暂不包含归档检测。`agentdev init` 已自动执行该检查，日常初始化无需再手动 check。更新后自动刷新当前工作区；其他项目可重新执行 `agentdev init` 同步模板。
 

@@ -12,7 +12,7 @@
 
 项目根目录下的 `agent-workspace/` 是 Agent 工作区，由 `scripts/command/init.sh` 创建，AgentDevWorkSpace 的文件都放在这里：
 
-- `skills/`：Agent 加载的 skill，随项目提交；
+- `skills/`：Agent 加载的 skill，初始化时加入项目的 `.gitignore`；
   - `common/`：从 AgentDevWorkSpace 的 `skills/`（通用 skill 模板包）复制，每次执行 setup 都整体覆盖，不要在这里修改；
   - `custom/`：项目自己的 skill，setup 从不改动；与 `common/` 同名时优先加载 `custom/` 中的，定制通用 skill 时先把它从 `common/` 复制过来再改；默认包含空清单 `package.json5`（JSON5 数组，支持对象 `{ "cmd": "my-command", "dir": "<skill目录>", "desc": "<描述>" }` 或兼容字符串路径，支持绝对路径、`~/` 与相对项目根目录路径，每项目录须包含 `SKILL.md`；启动 Agent 时由 `SessionStart` hook 自动装载并同步至 `.claude/skills/` 与 `.agents/skills/`（工作区内受管目录入口，兼容 Antigravity/Codex/OpenCode），配置 `cmd` 时自动注册前缀命令（`desc` 可选，作为命令描述、`.agents/skills/` 入口描述与欢迎语快捷命令表格的用途说明）至 `.opencode/commands/`、不同名时的 `.claude/commands/` 与 `.agents/skills/` 及会话上下文——Claude Code / OpenCode / agy 使用 `/<cmd>`，Codex CLI >= 0.117.0 已移除自定义 `/` 命令，需使用 `$<cmd>` 或 `/skills` 唤起并由会话上下文等价映射为 `/<cmd>`——允许覆盖 `common/`，与数组内或本地 `custom/<name>` 重名、`cmd` 冲突、路径无效或加载失败时报错）；
 - `workers/<个人目录>/`：每人一个；旧版顶层个人目录通过 `agentdev fix` 显式迁移，修改 personal 名称不自动重命名已有目录；目录名由 `config.json5` 的 `personal` 指定（兼容 `peronsal`）；未指定时 Git 根目录取 `git config user.name`，非 Git 目录取电脑用户名，再转小写并将空格、标点换成 `-`，除 `specs/` 外随项目提交；

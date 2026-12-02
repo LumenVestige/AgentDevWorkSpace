@@ -123,9 +123,22 @@ class SourceWorkspaceTests(unittest.TestCase):
 
     def test_update_regular_project_still_updates_managed_files(self):
         project = self.project("AgentDevWorkSpace", source=False)
+        gitignore = project / ".gitignore"
         self.update(project, self.version)
         self.assert_agent_reference(project)
-        self.assertIn("/agent-workspace/workers/*/specs/", (project / ".gitignore").read_text())
+        lines = gitignore.read_text().splitlines()
+        self.assertEqual(lines[:2], ["# Local ignores", "/keep-me"])
+        self.assertIn("/agent-workspace/workers/*/specs/", lines)
+        self.assertEqual(lines.count("/agent-workspace/skills/"), 1)
+        self.assertEqual(lines.count("/agent-workspace/AGENTS.md"), 1)
+        ignored_paths = ["agent-workspace/skills/custom/package.json5", "agent-workspace/AGENTS.md"]
+        ignored = subprocess.check_output(
+            ["git", "-C", str(project), "check-ignore", "--", *ignored_paths], text=True,
+        )
+        self.assertEqual(ignored.splitlines(), ignored_paths)
+        previous = gitignore.read_bytes()
+        workspace.initialize(self.source, self.home, project)
+        self.assertEqual(gitignore.read_bytes(), previous)
         self.assert_workspace_refreshed(project)
 
     def assert_agent_reference(self, project):

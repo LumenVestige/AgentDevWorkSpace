@@ -427,7 +427,15 @@ def initialize(source, home, project):
     write_if_changed(env / "managed-links.json", json.dumps(managed, indent=2, ensure_ascii=False) + "\n")
     external_skills(project, py, source, sync=True)
     if not source_repository:
-        append_lines(project / ".gitignore", ["/agent-workspace/config/", "/agent-workspace/.agent/", "/agent-workspace/.agent/tmp/", "/agent-workspace/workers/*/specs/", "/agent-workspace/*/specs/"])
+        append_lines(project / ".gitignore", [
+            "/agent-workspace/config/",
+            "/agent-workspace/.agent/",
+            "/agent-workspace/.agent/tmp/",
+            "/agent-workspace/workers/*/specs/",
+            "/agent-workspace/*/specs/",
+            "/agent-workspace/skills/",
+            "/agent-workspace/AGENTS.md",
+        ])
     if git_root:
         exclude = Path(git(project, "rev-parse", "--git-path", "info/exclude"))
         exclude = exclude if exclude.is_absolute() else project / exclude
